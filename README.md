@@ -14,6 +14,7 @@ Carte privée des meilleurs spots de Strasbourg, pour Jimmy et ses potes.
 - **V4** : ❤️ liker les spots (filtre « Aimés », points au classement)
 - **V4** : ⚠️ signaler un spot (fermé, en travaux, grillé, sale, disparu) ; l'admin marque comme réglé
 - **V4** : 🌙 mode nuit automatique de 17 h à 7 h en hiver et de 20 h à 7 h en été, ou clair/sombre au choix (menu de l'avatar)
+- **Toilettes publiques** : 🚻 les toilettes publiques de l'Eurométropole s'affichent automatiquement (pastille verte 0€ = gratuit, orange € = payant, gris ? = prix inconnu), avec horaires, accès ♿ et itinéraire. Le mode urgence 🚨 propose deux choix : Toilettes publiques (les plus proches, gratuites de préférence) ou Street pisse (vos spots). Données ouvertes de l'Eurométropole de Strasbourg et d'OpenStreetMap, dans `toilettes.json` ; pour les mettre à jour : `python3 outils/maj_toilettes.py`.
 - **V3** : nouveau design pensé pour le téléphone (carte plein écran, panneau qui glisse, fiches de spot, viseur pour placer un spot)
 - **V3** : photos des spots (compressées automatiquement, stockées gratuitement dans Firestore)
 - **V3** : infos pratiques par spot (éclairé, discret, 24h/24, caméras)
