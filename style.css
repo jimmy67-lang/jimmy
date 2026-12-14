@@ -81,7 +81,7 @@ body.sheet-full .fabs, body.placing .fabs { opacity: 0; pointer-events: none; }
 .btn.link { min-height: 40px; padding: 0; background: none; }
 .btn.danger { color: var(--rouge); }
 .btn.danger-fill { background: var(--rouge); color: #fff; }
-.btn.google { background: #fff; color: var(--encre); box-shadow: var(--ombre-s); width: 100%; }
+.btn.google { background: #fff; color: #14161f; box-shadow: var(--ombre-s); width: 100%; }
 .row { display: flex; gap: 10px; }
 .row .btn { flex: 1; }
 
@@ -249,7 +249,7 @@ body.placing #sheet { transform: translateY(105%); }
 .splash[hidden] { display: none; }
 .splash-in { width: 100%; max-width: 360px; text-align: center; }
 .big-logo { display: block; width: 104px; height: 104px; margin: 0 auto 18px; border-radius: 24px; box-shadow: var(--ombre); }
-.splash h1 { font-size: 34px; font-weight: 800; }
+.splash h1 { font-size: 34px; font-weight: 800; color: #14161f; }
 .splash p { margin: 8px 0 28px; font-size: 16px; color: #3a3500; }
 .error { color: #9b1c1c; font-weight: 600; font-size: 14px; }
 
