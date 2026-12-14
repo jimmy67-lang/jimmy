@@ -671,20 +671,28 @@ const wcIcon = (t) => L.divIcon({
 function popupWC(t) {
   const p = prixOf(t);
   const d = position ? distance(position, t) : null;
-  return `<div class="wc-pop">
+  const urg = urgenceWC === t.id ? `<div class="urgence-banner">
+        <div>🚨 Toilettes les plus rapides : <b>${d != null ? marche(d) : "tout près"}</b></div>
+        ${urgenceDecompte > 0 ? `<div class="decompte">Itinéraire lancé dans <b>${urgenceDecompte}</b>…</div>
+          <div class="row"><button class="btn ghost petit" data-urg-stop>Rester ici</button><button class="btn danger-fill petit" data-urg-go>🧭 Y aller</button></div>` : ""}
+      </div>` : "";
+  return `<div class="wc-pop">${urg}
     <b>🚻 ${esc(t.nom)}</b>
     <div class="wc-tags"><span class="wc-prix-txt ${p.cls}">${p.emoji} ${p.txt}</span>${t.pmr ? '<span>♿ Accessible</span>' : ""}${t.horaires ? `<span>🕒 ${esc(t.horaires)}</span>` : ""}</div>
     ${t.adresse ? `<small>${esc(t.adresse)}</small>` : ""}
     ${d != null ? `<small>${distTxt(d)} · ${marche(d)}</small>` : ""}
-    <a class="btn dark petit" href="${esc(lienItineraire(t))}" target="_blank" rel="noopener">🧭 Y aller</a>
+    ${urgenceWC === t.id && urgenceDecompte > 0 ? "" : `<a class="btn dark petit" href="${esc(lienItineraire(t))}" target="_blank" rel="noopener">🧭 Y aller</a>`}
     <small class="wc-src">Toilettes publiques · ${t.source === "osm" ? "OpenStreetMap" : "Eurométropole de Strasbourg"}</small>
   </div>`;
 }
+const marqueursWC = new Map();
 function afficherToilettes() {
-  coucheWC.clearLayers();
+  coucheWC.clearLayers(); marqueursWC.clear();
   if (!filtres.wc) { map.removeLayer(coucheWC); return; }
-  for (const t of toilettes) L.marker([t.lat, t.lng], { icon: wcIcon(t), zIndexOffset: -500, keyboard: false })
-    .bindPopup(() => popupWC(t), { className: "wc-popup", maxWidth: 260, autoPanPaddingTopLeft: [12, 96], autoPanPaddingBottomRight: [12, 24] }).addTo(coucheWC);
+  for (const t of toilettes) marqueursWC.set(t.id, L.marker([t.lat, t.lng], { icon: wcIcon(t), zIndexOffset: -500, keyboard: false })
+    .bindPopup(() => popupWC(t), { className: "wc-popup", maxWidth: 260, autoPanPaddingTopLeft: [12, 96], autoPanPaddingBottomRight: [12, 24] })
+    .on("popupclose", () => { if (urgenceWC === t.id) finUrgence(); })
+    .addTo(coucheWC));
   coucheWC.addTo(map);
 }
 fetch("toilettes.json").then((r) => r.json()).then((d) => { toilettes = d.toilettes || []; afficherToilettes(); }).catch(() => {});
@@ -1004,9 +1012,46 @@ $("#signal-form").onsubmit = async (e) => {
 // ---------- Mode urgence ----------
 let urgenceLigne = null;
 let urgenceDecompte = 0, urgenceTimer = null;
+let urgenceWC = null;
 function stopDecompte() {
   clearInterval(urgenceTimer); urgenceTimer = null; urgenceDecompte = 0;
   if (selId) renderDetail();
+  majPopupUrgence();
+}
+// Rafraîchit le compte à rebours dans la bulle des toilettes choisies.
+function majPopupUrgence() {
+  const t = urgenceWC && toilettes.find((x) => x.id === urgenceWC);
+  const m = t && marqueursWC.get(t.id);
+  if (!m) return;
+  m.setPopupContent(popupWC(t));
+  const el = m.getPopup()?.getElement();
+  el?.querySelector("[data-urg-stop]")?.addEventListener("click", stopDecompte);
+  el?.querySelector("[data-urg-go]")?.addEventListener("click", () => lancerItineraire(t));
+}
+const PENALITE_PRIX = (t) => (t.payant === true ? 150 : t.payant == null ? 60 : 0); // on préfère le gratuit
+function meilleurWC(pos) {
+  const c = toilettes.map((t) => ({ t, d: distance(pos, t) })).filter((x) => x.d <= 1500);
+  if (!c.length) return null;
+  return c.reduce((a, b) => (b.d + PENALITE_PRIX(b.t) < a.d + PENALITE_PRIX(a.t) ? b : a));
+}
+function meilleurSpot() {
+  // Tous les spots, sans filtres. Score = note moyenne, pénalisée par la distance (1 étoile par 200 m).
+  const cands = spots.map(enrichir).filter((s) => s.dist <= 1500 && !s.signale);
+  if (!cands.length) return null;
+  return cands.reduce((a, b) => (b.moyenne - b.dist / 200 > a.moyenne - a.dist / 200 ? b : a));
+}
+function demarrerDecompte(cible, pos, rendu) {
+  urgenceLigne?.remove();
+  urgenceLigne = L.polyline([[pos.lat, pos.lng], [cible.lat, cible.lng]], { color: "#e5484d", weight: 5, dashArray: "2 10", lineCap: "round", interactive: false }).addTo(map);
+  // Compte à rebours de 3 secondes puis lancement de l'itinéraire à pied.
+  urgenceDecompte = 3;
+  rendu();
+  clearInterval(urgenceTimer);
+  urgenceTimer = setInterval(() => {
+    urgenceDecompte--;
+    if (urgenceDecompte <= 0) { lancerItineraire(cible); return; }
+    rendu();
+  }, 1000);
 }
 function lancerItineraire(s) {
   stopDecompte();
@@ -1015,7 +1060,7 @@ function lancerItineraire(s) {
 }
 function finUrgence() {
   clearInterval(urgenceTimer); urgenceTimer = null; urgenceDecompte = 0;
-  urgenceId = null;
+  urgenceId = null; urgenceWC = null;
   urgenceLigne?.remove(); urgenceLigne = null;
 }
 function attendrePosition() {
@@ -1026,6 +1071,7 @@ function attendrePosition() {
     if (watchId == null) watchId = navigator.geolocation.watchPosition(onPosition, () => {}, { enableHighAccuracy: true, maximumAge: 15000 });
   });
 }
+const urgDialog = $("#urgence-dialog");
 $("#btn-urgence").onclick = async () => {
   const fab = $("#btn-urgence");
   fab.classList.add("loading");
@@ -1033,26 +1079,39 @@ $("#btn-urgence").onclick = async () => {
   try { pos = await attendrePosition(); }
   catch { fab.classList.remove("loading"); return toast("Active la localisation pour le mode urgence."); }
   fab.classList.remove("loading");
-  // Tous les spots, sans filtres. Score = note moyenne, pénalisée par la distance (1 étoile par 200 m).
-  const cands = spots.map(enrichir).filter((s) => s.dist <= 1500 && !s.signale);
-  if (!cands.length) return toast("Aucun spot à moins de 1,5 km. Courage !");
-  const best = cands.reduce((a, b) => (b.moyenne - b.dist / 200 > a.moyenne - a.dist / 200 ? b : a));
+  const wc = meilleurWC(pos), spot = meilleurSpot();
+  $("#urg-wc-sub").textContent = wc ? `${prixOf(wc.t).txt} · ${distTxt(wc.d)} · ${marche(wc.d)}` : "Aucune à moins de 1,5 km";
+  $("#urg-street-sub").textContent = spot ? `${spot.nom} · ★ ${noteTxt(spot.moyenne)} · ${marche(spot.dist)}` : "Aucun spot à moins de 1,5 km";
+  urgDialog.querySelector('[value="wc"]').disabled = !wc;
+  urgDialog.querySelector('[value="street"]').disabled = !spot;
+  urgDialog.returnValue = "";
+  urgDialog.onclose = () => {
+    const choix = urgDialog.returnValue;
+    if (choix === "wc" && wc) urgenceToilettes(wc.t, pos);
+    else if (choix === "street" && spot) urgenceStreet(spot, pos);
+  };
+  urgDialog.showModal();
+};
+function urgenceStreet(best, pos) {
   ouvrirDetail(best.id);
   urgenceId = best.id;
-  urgenceLigne?.remove();
-  urgenceLigne = L.polyline([[pos.lat, pos.lng], [best.lat, best.lng]], { color: "#e5484d", weight: 5, dashArray: "2 10", lineCap: "round", interactive: false }).addTo(map);
-  // Compte à rebours de 3 secondes puis lancement de l'itinéraire à pied.
-  urgenceDecompte = 3;
-  renderDetail();
-  clearInterval(urgenceTimer);
-  urgenceTimer = setInterval(() => {
-    urgenceDecompte--;
-    if (urgenceDecompte <= 0) { lancerItineraire(best); return; }
-    renderDetail();
-  }, 1000);
+  demarrerDecompte(best, pos, renderDetail);
   const b = L.latLngBounds([[pos.lat, pos.lng], [best.lat, best.lng]]);
   map.flyToBounds(b, { paddingTopLeft: [40, 100], paddingBottomRight: [40, innerWidth < 900 ? innerHeight * 0.48 : 40], maxZoom: 18, duration: 0.6 });
-};
+}
+function urgenceToilettes(t, pos) {
+  if (selId) fermerDetail();
+  if (!filtres.wc) { filtres.wc = true; savePrefs(); renderChips(); afficherToilettes(); }
+  setSheet("min");
+  finUrgence();
+  urgenceWC = t.id;
+  const b = L.latLngBounds([[pos.lat, pos.lng], [t.lat, t.lng]]);
+  map.flyToBounds(b, { paddingTopLeft: [40, 330], paddingBottomRight: [40, 120], maxZoom: 18, duration: 0.6 });
+  map.once("moveend", () => {
+    marqueursWC.get(t.id)?.openPopup();
+    demarrerDecompte(t, pos, majPopupUrgence);
+  });
+}
 
 // ---------- Potes et invitations (admin) ----------
 const potesDialog = $("#potes-dialog");
