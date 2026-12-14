@@ -275,3 +275,59 @@ body.placing #sheet { transform: translateY(105%); }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 /* Adoucit les couleurs de la carte OpenStreetMap pour faire ressortir les spots */
 .tuiles { filter: saturate(.55) brightness(1.04) contrast(.95); }
+
+/* ---------- V3 : urgence, infos, spot du mois, classement, potes ---------- */
+.fabs { display: grid; gap: 12px; }
+.fab.urgence { background: var(--rouge); color: #fff; font-size: 24px; }
+.fab.urgence.loading { animation: pulse 1s ease-in-out infinite; }
+@keyframes pulse { 50% { transform: scale(1.08); box-shadow: 0 0 0 10px rgba(229,72,77,.2); } }
+.urgence-banner { margin: 14px 0 0; padding: 12px 14px; border-radius: 16px; background: #ffe5e6; color: #8f1d22; font-size: 14px; }
+
+.tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; margin-bottom: 14px; border-radius: 16px; background: var(--fond); }
+.tabs button { height: 40px; border-radius: 12px; font-weight: 700; font-size: 14px; color: var(--gris); }
+.tabs button.on { background: #fff; color: var(--encre); box-shadow: var(--ombre-s); }
+#pane-spots[hidden], #pane-classement[hidden] { display: none; }
+
+.tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 14px; }
+.tag-info { display: inline-flex; align-items: center; gap: 5px; padding: 6px 11px; border-radius: 999px; background: #e9f7ef; color: #17603a; font-weight: 600; font-size: 13px; }
+.tag-info.alerte { background: #ffe5e6; color: #8f1d22; }
+#infos-pick button.on { background: #e9f7ef; border-color: #17603a; }
+#infos-pick button[data-info="cameras"].on { background: #ffe5e6; border-color: var(--rouge); }
+
+.mois {
+  display: grid; grid-template-columns: 52px 1fr; gap: 12px; align-items: center; width: 100%; text-align: left;
+  margin-bottom: 14px; padding: 12px 14px; border-radius: 18px;
+  background: linear-gradient(120deg, #fff1a8, #ffd400); color: var(--encre);
+}
+.mois .trophee { display: grid; place-items: center; width: 52px; height: 52px; border-radius: 16px; background: #fff; font-size: 28px; }
+.mois small { display: block; font-size: 12px; font-weight: 800; color: #6b5800; }
+.mois b { display: block; font-size: 16px; }
+.mois span span { font-size: 13px; }
+#du-mois:empty { display: none; }
+
+.bareme { margin: 0 0 8px; color: var(--gris); font-size: 12.5px; text-align: center; }
+.classement { list-style: none; margin: 0; padding: 0; }
+.classement li { display: grid; grid-template-columns: 34px 42px 1fr auto; gap: 10px; align-items: center; padding: 10px 8px; border-radius: 16px; }
+.classement li.moi { background: #fff8d1; }
+.classement .rang { font-size: 22px; text-align: center; font-weight: 800; color: var(--gris); }
+.classement .av, .pote .av { display: grid; place-items: center; width: 42px; height: 42px; border-radius: 50%; background: var(--encre); color: #fff; font-weight: 700; }
+.classement .qui { min-width: 0; }
+.classement b { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.classement small { display: block; color: var(--gris); font-size: 12.5px; }
+.classement .badges { display: block; font-size: 16px; letter-spacing: 2px; min-height: 4px; }
+.classement .pts { font-size: 22px; font-weight: 800; text-align: right; line-height: 1; }
+.classement .pts small { font-size: 11px; font-weight: 600; text-align: right; }
+.badges-titre { margin: 18px 0 8px; font-size: 15px; font-weight: 800; }
+.badges-liste { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.badges-liste li { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 12px; background: var(--fond); font-size: 12.5px; font-weight: 600; }
+.badges-liste span { font-size: 18px; }
+
+.invite-note { margin: -8px 0 18px !important; padding: 10px 14px; border-radius: 14px; background: rgba(255,255,255,.7); font-weight: 600; font-size: 14px !important; }
+#new-invite { margin-top: 12px; }
+#new-invite[hidden] { display: none; }
+#invite-link { width: 100%; margin-bottom: 10px; padding: 12px; font: inherit; font-size: 13px; border: 1.5px solid var(--ligne); border-radius: 12px; background: var(--fond); }
+#potes-list h3 { margin: 18px 0 6px; font-size: 14px; font-weight: 800; color: var(--gris); }
+.pote { display: grid; grid-template-columns: 42px 1fr auto; gap: 10px; align-items: center; padding: 6px 0; }
+.pote b { display: block; }
+.pote small { display: block; color: var(--gris); font-size: 12.5px; overflow-wrap: anywhere; }
+.pote .btn { min-height: 36px; font-size: 13px; }

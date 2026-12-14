@@ -16,6 +16,14 @@ const CATEGORIES = [
 ];
 const catOf = (id) => CATEGORIES.find((c) => c.id === id) || CATEGORIES[CATEGORIES.length - 1];
 const NOTES_MIN = [0, 3, 4, 5];
+const INFOS = [
+  { id: "eclaire", label: "Éclairé", emoji: "💡" },
+  { id: "discret", label: "Discret", emoji: "🤫" },
+  { id: "h24", label: "Accessible 24h/24", emoji: "🕐" },
+  { id: "cameras", label: "Caméras", emoji: "📹", alerte: true },
+];
+const infoOf = (id) => INFOS.find((i) => i.id === id);
+const MOIS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -41,6 +49,7 @@ let spots = [];
 let avis = [];
 let position = null;
 let selId = null;
+let urgenceId = null;
 const prefs = (() => { try { return JSON.parse(localStorage.getItem("spots-prefs")) || {}; } catch { return {}; } })();
 const filtres = { cats: new Set(prefs.cats || CATEGORIES.map((c) => c.id)), min: prefs.min || 0 };
 const savePrefs = () => { try { localStorage.setItem("spots-prefs", JSON.stringify({ cats: [...filtres.cats], min: filtres.min })); } catch {} };
@@ -62,13 +71,26 @@ const mkIcon = (s, sel) => L.divIcon({
 
 // ---------- Stockage (Firebase ou démo locale) ----------
 let store;
+let isAdmin = false;
+let invitations = [];
+let membres = [];
+const inviteCode = (() => {
+  const q = new URLSearchParams(location.search).get("invite");
+  if (q) { try { sessionStorage.setItem("invite", q); } catch {} return q; }
+  try { return sessionStorage.getItem("invite"); } catch { return null; }
+})();
+function oublierInvitation() {
+  try { sessionStorage.removeItem("invite"); } catch {}
+  if (location.search.includes("invite=")) history.replaceState(null, "", location.pathname + (DEMO ? "?demo" : ""));
+}
 
 if (DEMO) {
   const read = (k) => { try { return JSON.parse(localStorage.getItem(k) || "[]"); } catch { return []; } };
   const write = (k, v) => localStorage.setItem(k, JSON.stringify(v));
   let cbS = () => {}, cbA = () => {};
-  const emit = () => { cbS(read("spots-demo")); cbA(read("avis-demo")); };
-  user = { uid: "demo", displayName: "Mode démo" };
+  const emit = () => { cbS(read("spots-demo")); cbA(read("avis-demo")); invitations = read("invit-demo"); membres = read("membres-demo"); renderPotes(); };
+  user = { uid: "demo", displayName: "Mode démo", email: "demo@exemple.fr" };
+  isAdmin = true;
   store = {
     watch(s, a) { cbS = s; cbA = a; emit(); },
     async addSpot(spot) { write("spots-demo", [...read("spots-demo"), { ...spot, id: crypto.randomUUID(), creeLe: Date.now() }]); emit(); },
@@ -79,49 +101,88 @@ if (DEMO) {
       emit();
     },
     async removeAvis(spotId) { write("avis-demo", read("avis-demo").filter((x) => x.id !== `${spotId}_${user.uid}`)); emit(); },
+    async createInvitation(code, expire) { write("invit-demo", [...read("invit-demo"), { id: code, expire, creeLe: Date.now() }]); emit(); },
+    async removeInvitation(code) { write("invit-demo", read("invit-demo").filter((x) => x.id !== code)); emit(); },
+    async removeMembre(uid) { write("membres-demo", read("membres-demo").filter((x) => x.id !== uid)); emit(); },
   };
-  renderUser();
-  store.watch(onSpots, onAvis);
+  oublierInvitation();
+  // Attendre que tout le script soit chargé avant le premier affichage.
+  setTimeout(() => { renderUser(); store.watch(onSpots, onAvis); });
 } else {
   const { initializeApp } = await import(`${SDK}/firebase-app.js`);
   const { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged } = await import(`${SDK}/firebase-auth.js`);
-  const { getFirestore, collection, addDoc, deleteDoc, setDoc, doc, onSnapshot, serverTimestamp } = await import(`${SDK}/firebase-firestore.js`);
+  const { getFirestore, collection, addDoc, deleteDoc, setDoc, doc, onSnapshot, serverTimestamp, Timestamp } = await import(`${SDK}/firebase-firestore.js`);
 
   const app = initializeApp(firebaseConfig);
   const auth = getAuth(app);
   const db = getFirestore(app);
   const unsubs = [];
-  const toList = (snap) => snap.docs.map((d) => { const v = d.data(); return { ...v, id: d.id, creeLe: v.creeLe?.toMillis?.() }; });
+  const ms = (v) => v?.toMillis?.() ?? v;
+  const toList = (snap) => snap.docs.map((d) => { const v = d.data(); return { ...v, id: d.id, creeLe: ms(v.creeLe), expire: ms(v.expire), rejointLe: ms(v.rejointLe) }; });
   const onErr = (err) => {
-    if (err.code === "permission-denied") showLogin("Ce compte n'est pas sur la liste des potes. Demande à Jimmy de t'ajouter.");
+    if (err.code === "permission-denied") showLogin(
+      inviteCode ? "Cette invitation n'est plus valable. Demande un nouveau lien à Jimmy."
+                 : "Tu n'es pas encore dans la bande. Demande un lien d'invitation à Jimmy.");
     else console.error(err);
   };
 
   store = {
     watch(s, a) {
       unsubs.push(onSnapshot(collection(db, "spots"), (snap) => s(toList(snap)), onErr));
-      unsubs.push(onSnapshot(collection(db, "avis"), (snap) => a(toList(snap)), (e) => console.error(e)));
+      unsubs.push(onSnapshot(collection(db, "avis"), (snap) => a(toList(snap)), () => {}));
+      unsubs.push(onSnapshot(collection(db, "membres"), (snap) => { membres = toList(snap); renderPotes(); }, () => {}));
+      // Seul l'admin a le droit de lire les invitations : si ça passe, on est admin.
+      unsubs.push(onSnapshot(collection(db, "invitations"),
+        (snap) => { isAdmin = true; invitations = toList(snap); renderUser(); renderPotes(); },
+        () => { isAdmin = false; renderUser(); }));
     },
     addSpot: (spot) => addDoc(collection(db, "spots"), { ...spot, creeLe: serverTimestamp() }),
     removeSpot: (id) => deleteDoc(doc(db, "spots", id)),
     setAvis: (spotId, data) => setDoc(doc(db, "avis", `${spotId}_${user.uid}`), { ...data, spotId, auteurUid: user.uid, creeLe: serverTimestamp() }),
     removeAvis: (spotId) => deleteDoc(doc(db, "avis", `${spotId}_${user.uid}`)),
+    createInvitation: (code, expire) => setDoc(doc(db, "invitations", code), { creeLe: serverTimestamp(), expire: Timestamp.fromMillis(expire), creePar: user.uid }),
+    removeInvitation: (code) => deleteDoc(doc(db, "invitations", code)),
+    removeMembre: (uid) => deleteDoc(doc(db, "membres", uid)),
     logout: () => signOut(auth),
   };
 
   $("#btn-login").onclick = () =>
     signInWithPopup(auth, new GoogleAuthProvider()).catch((e) => ($("#login-error").textContent = "Connexion impossible : " + e.message));
 
-  onAuthStateChanged(auth, (u) => {
+  onAuthStateChanged(auth, async (u) => {
     user = u;
+    isAdmin = false;
     while (unsubs.length) unsubs.pop()();
     renderUser();
-    if (u) { $("#login").hidden = true; store.watch(onSpots, onAvis); }
-    else { spots = []; avis = []; render(); showLogin(); }
+    if (!u) { spots = []; avis = []; render(); showLogin(); return; }
+    if (inviteCode) {
+      // Rejoindre la bande avec le lien d'invitation (refusé si le lien est expiré ou supprimé, ou si on est déjà membre).
+      try {
+        await setDoc(doc(db, "membres", u.uid), {
+          nom: u.displayName || u.email, email: u.email, photo: u.photoURL || null, invite: inviteCode, rejointLe: serverTimestamp(),
+        });
+        toast("Bienvenue dans la bande 🎉");
+      } catch {}
+      oublierInvitation();
+    }
+    $("#login").hidden = true;
+    store.watch(onSpots, onAvis);
   });
 }
+if (inviteCode && !DEMO) $("#login-invite").hidden = false;
 
-function onSpots(list) { spots = list; render(); }
+let cadre = false;
+function onSpots(list) {
+  spots = list;
+  render();
+  // Au premier chargement, cadrer la carte sur les spots (au-dessus du panneau).
+  if (!cadre && spots.length && !position) {
+    cadre = true;
+    const b = L.latLngBounds(spots.map((s) => [s.lat, s.lng]));
+    const bas = innerWidth < 900 ? innerHeight * 0.46 : 40, gauche = innerWidth < 900 ? 30 : 440;
+    map.fitBounds(b, { paddingTopLeft: [gauche, 90], paddingBottomRight: [30, bas], maxZoom: 16 });
+  }
+}
 function onAvis(list) { avis = list; render(); }
 
 function showLogin(msg = "") {
@@ -138,6 +199,7 @@ function renderUser() {
   else { b.style.backgroundImage = ""; b.textContent = initiales(nom); }
   $("#me-name").textContent = nom;
   $("#btn-logout").hidden = !store?.logout;
+  $("#btn-potes").hidden = !isAdmin;
 }
 $("#btn-me").onclick = (e) => { e.stopPropagation(); $("#me-menu").hidden = !$("#me-menu").hidden; };
 document.addEventListener("click", (e) => { if (!e.target.closest("#me-menu")) $("#me-menu").hidden = true; });
@@ -158,6 +220,7 @@ function enrichir(s) {
   return {
     ...s,
     categorie: catOf(s.categorie).id,
+    infos: (s.infos || []).filter(infoOf),
     avis: autres.sort((a, b) => (b.creeLe || 0) - (a.creeLe || 0)),
     moyenne: notes.reduce((x, y) => x + y, 0) / notes.length,
     nbNotes: notes.length,
@@ -234,13 +297,31 @@ function render() {
   else list.innerHTML = vis.map((s) => `
     <li class="card" data-id="${esc(s.id)}">
       <div class="ico">${catOf(s.categorie).emoji}</div>
-      <div class="txt"><b>${esc(s.nom)}</b><div class="meta">${s.dist != null ? `${distTxt(s.dist)} · ` : ""}${esc(catOf(s.categorie).label)} · ${esc(s.auteur)}</div></div>
+      <div class="txt"><b>${esc(s.nom)}</b><div class="meta">${s.dist != null ? `${distTxt(s.dist)} · ` : ""}${esc(catOf(s.categorie).label)}${s.infos.length ? " · " + s.infos.map((i) => infoOf(i).emoji).join("") : ""} · ${esc(s.auteur)}</div></div>
       <div class="score"><span class="pill ${niveau(s.moyenne)}">★ ${noteTxt(s.moyenne)}</span><small>${s.nbNotes} avis</small></div>
     </li>`).join("");
   list.querySelectorAll(".card").forEach((li) => (li.onclick = () => ouvrirDetail(li.dataset.id, true)));
 
   renderNearest(vis);
+  renderDuMois(all);
+  renderClassement(all);
   if (selId) renderDetail();
+}
+
+// Spot du mois : le mieux noté parmi ceux ajoutés ou notés ce mois-ci (au moins 2 notes si possible).
+function renderDuMois(all) {
+  const box = $("#du-mois");
+  const now = new Date();
+  const debut = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+  const actifs = all.filter((s) => (s.creeLe || 0) >= debut || s.avis.some((a) => (a.creeLe || 0) >= debut));
+  const pool = actifs.filter((s) => s.nbNotes >= 2).length ? actifs.filter((s) => s.nbNotes >= 2) : actifs;
+  const top = pool.sort((a, b) => b.moyenne - a.moyenne || b.nbNotes - a.nbNotes)[0];
+  if (!top || all.length < 3) { box.innerHTML = ""; return; }
+  box.innerHTML = `<button class="mois" data-id="${esc(top.id)}">
+      <span class="trophee">🏆</span>
+      <span><small>Spot de ${MOIS[now.getMonth()]}</small><b>${esc(top.nom)}</b><span>${catOf(top.categorie).emoji} ${esc(catOf(top.categorie).label)} · ★ ${noteTxt(top.moyenne)} · ${top.nbNotes} avis</span></span>
+    </button>`;
+  box.querySelector("button").onclick = () => ouvrirDetail(top.id, true);
 }
 
 function renderNearest(vis) {
@@ -274,6 +355,7 @@ function ouvrirDetail(id, centrer) {
 }
 function fermerDetail() {
   selId = null;
+  finUrgence();
   $("#view-detail").hidden = true;
   $("#view-list").hidden = false;
   render();
@@ -296,6 +378,8 @@ function renderDetail() {
       <div class="ico">${cat.emoji}</div>
       <div><h2>${esc(s.nom)}</h2><div class="meta">${s.dist != null ? `${distTxt(s.dist)} · ${marche(s.dist)}` : `Ajouté par ${esc(s.auteur)}`}</div></div>
     </div>
+    ${urgenceId === s.id ? `<div class="urgence-banner">🚨 Spot le plus rapide pour toi : <b>${s.dist != null ? marche(s.dist) : "tout près"}</b></div>` : ""}
+    ${s.infos.length ? `<div class="tags">${s.infos.map((i) => { const x = infoOf(i); return `<span class="tag-info${x.alerte ? " alerte" : ""}">${x.emoji} ${esc(x.label)}</span>`; }).join("")}</div>` : ""}
     <div class="big-score">
       <b>${noteTxt(s.moyenne)}</b>
       <div><div class="st">${etoiles(s.moyenne)}</div><small>${s.nbNotes} avis de potes</small></div>
@@ -305,6 +389,7 @@ function renderDetail() {
       ${mine
         ? `<button class="btn ghost danger" id="btn-del">Supprimer</button>`
         : `<button class="btn primary" id="btn-rate">${monAvis ? "✏️ Mon avis" : "⭐ Noter"}</button>`}
+      ${!mine && isAdmin ? `<button class="btn link danger full" id="btn-del">Supprimer ce spot (admin)</button>` : ""}
     </div>
     <div class="avis-list">
       <h3>Avis</h3>
@@ -318,7 +403,7 @@ function renderDetail() {
   $("#btn-back").onclick = fermerDetail;
   $("#btn-rate")?.addEventListener("click", () => ouvrirAvis(s.id));
   $("#btn-del")?.addEventListener("click", async () => {
-    if (!(await confirmer())) return;
+    if (!(await confirmer("Supprimer ce spot ?", "Ses avis disparaîtront aussi de la carte."))) return;
     const id = s.id;
     fermerDetail();
     try { await store.removeSpot(id); toast("Spot supprimé"); }
@@ -326,8 +411,11 @@ function renderDetail() {
   });
 }
 
-function confirmer() {
+function confirmer(titre, sous, ok = "Supprimer") {
   const d = $("#confirm-dialog");
+  $("#confirm-title").textContent = titre;
+  $("#confirm-sub").textContent = sous;
+  $("#confirm-ok").textContent = ok;
   d.returnValue = "";
   d.showModal();
   return new Promise((res) => d.addEventListener("close", () => res(d.returnValue === "oui"), { once: true }));
@@ -404,6 +492,15 @@ const catPick = $("#cat-pick");
 catPick.innerHTML = CATEGORIES.map((c) => `<button type="button" data-cat="${c.id}">${c.emoji} ${esc(c.label)}</button>`).join("");
 const setCat = (id) => { categorie = id; catPick.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.cat === id)); };
 catPick.querySelectorAll("button").forEach((b) => (b.onclick = () => setCat(b.dataset.cat)));
+const infosPick = $("#infos-pick");
+infosPick.innerHTML = INFOS.map((i) => `<button type="button" data-info="${i.id}">${i.emoji} ${esc(i.label)}</button>`).join("");
+const infosChoisies = new Set();
+infosPick.querySelectorAll("button").forEach((b) => (b.onclick = () => {
+  const id = b.dataset.info;
+  infosChoisies.has(id) ? infosChoisies.delete(id) : infosChoisies.add(id);
+  b.classList.toggle("on", infosChoisies.has(id));
+}));
+const resetInfos = () => { infosChoisies.clear(); infosPick.querySelectorAll("button").forEach((b) => b.classList.remove("on")); };
 let pending = null;
 
 // Étape 1 : placer le spot avec le viseur au centre de la carte.
@@ -428,6 +525,7 @@ $("#btn-place-ok").onclick = () => {
   spotForm.reset();
   spotStars.set(3);
   setCat("autre");
+  resetInfos();
   spotDialog.showModal();
   setTimeout(() => spotForm.nom.focus(), 50);
 };
@@ -439,6 +537,7 @@ spotForm.onsubmit = async (e) => {
   const spot = {
     nom,
     categorie,
+    infos: INFOS.map((i) => i.id).filter((id) => infosChoisies.has(id)),
     note: spotStars.get(),
     commentaire: spotForm.commentaire.value.trim(),
     lat: pending.lat,
@@ -487,6 +586,141 @@ $("#btn-avis-del").onclick = async () => {
   try { await store.removeAvis(id); toast("Avis retiré"); }
   catch (err) { toast("Impossible de retirer ton avis : " + err.message); }
 };
+
+// ---------- Onglets ----------
+document.querySelectorAll(".tabs button").forEach((b) => (b.onclick = () => {
+  document.querySelectorAll(".tabs button").forEach((x) => x.classList.toggle("on", x === b));
+  $("#pane-spots").hidden = b.dataset.tab !== "spots";
+  $("#pane-classement").hidden = b.dataset.tab !== "classement";
+  if (b.dataset.tab === "classement") setSheet("full");
+}));
+
+// ---------- Classement et badges ----------
+const BADGES = [
+  { id: "premier", emoji: "🐣", label: "Premier jet", test: (p) => p.spots.length >= 1 },
+  { id: "explo", emoji: "🧭", label: "Explorateur (5 spots)", test: (p) => p.spots.length >= 5 },
+  { id: "carto", emoji: "🗺️", label: "Cartographe (15 spots)", test: (p) => p.spots.length >= 15 },
+  { id: "critique", emoji: "🗣️", label: "Critique (5 avis)", test: (p) => p.nbAvis >= 5 },
+  { id: "nuit", emoji: "🦉", label: "Noctambule", test: (p) => p.spots.some((s) => { const h = new Date(s.creeLe || 0).getHours(); return s.creeLe && (h >= 22 || h < 5); }) },
+  { id: "urgence", emoji: "🚑", label: "Urgentiste", test: (p) => p.spots.some((s) => s.categorie === "urgence") },
+  { id: "ruelles", emoji: "🐀", label: "Rat des ruelles", test: (p) => p.spots.filter((s) => s.categorie === "ruelle" || s.categorie === "impasse").length >= 3 },
+  { id: "gout", emoji: "👑", label: "Bon goût (un spot à 4,5+)", test: (p) => p.spots.some((s) => s.moyenne >= 4.5 && s.nbNotes >= 3) },
+];
+
+function renderClassement(all) {
+  const potes = new Map();
+  const get = (uid, nom) => {
+    if (!potes.has(uid)) potes.set(uid, { uid, nom, spots: [], nbAvis: 0 });
+    const p = potes.get(uid);
+    if (nom) p.nom = nom;
+    return p;
+  };
+  for (const s of all) get(s.auteurUid, s.auteur).spots.push(s);
+  for (const a of avis) if (spots.some((s) => s.id === a.spotId && s.auteurUid !== a.auteurUid)) get(a.auteurUid, a.auteur).nbAvis++;
+  const liste = [...potes.values()].map((p) => {
+    const badges = BADGES.filter((b) => b.test(p));
+    return { ...p, badges, points: p.spots.length * 10 + p.nbAvis * 3 + badges.length * 5 };
+  }).sort((a, b) => b.points - a.points);
+
+  const medaille = ["🥇", "🥈", "🥉"];
+  $("#pane-classement").innerHTML = !liste.length
+    ? '<div class="empty"><div>🏆</div>Personne au classement pour l\'instant.<br>Ajoute un spot pour ouvrir le bal !</div>'
+    : `<p class="bareme">10 pts par spot · 3 pts par avis · 5 pts par badge</p>
+      <ol class="classement">${liste.map((p, i) => `
+        <li class="${user && p.uid === user.uid ? "moi" : ""}">
+          <span class="rang">${medaille[i] || i + 1}</span>
+          <span class="av">${esc(initiales(p.nom))}</span>
+          <span class="qui"><b>${esc(p.nom)}${user && p.uid === user.uid ? " (toi)" : ""}</b>
+            <small>${p.spots.length} spot${p.spots.length > 1 ? "s" : ""} · ${p.nbAvis} avis</small>
+            <span class="badges">${p.badges.map((b) => `<span title="${esc(b.label)}">${b.emoji}</span>`).join("")}</span></span>
+          <span class="pts">${p.points}<small>pts</small></span>
+        </li>`).join("")}</ol>
+      <h3 class="badges-titre">Les badges</h3>
+      <ul class="badges-liste">${BADGES.map((b) => `<li><span>${b.emoji}</span>${esc(b.label)}</li>`).join("")}</ul>`;
+}
+
+// ---------- Mode urgence ----------
+let urgenceLigne = null;
+function finUrgence() {
+  urgenceId = null;
+  urgenceLigne?.remove(); urgenceLigne = null;
+}
+function attendrePosition() {
+  if (position) return Promise.resolve(position);
+  return new Promise((res, rej) => {
+    if (!("geolocation" in navigator)) return rej(new Error("indispo"));
+    navigator.geolocation.getCurrentPosition((p) => { onPosition(p); res(position); }, rej, { enableHighAccuracy: true, timeout: 15000, maximumAge: 30000 });
+    if (watchId == null) watchId = navigator.geolocation.watchPosition(onPosition, () => {}, { enableHighAccuracy: true, maximumAge: 15000 });
+  });
+}
+$("#btn-urgence").onclick = async () => {
+  const fab = $("#btn-urgence");
+  fab.classList.add("loading");
+  let pos;
+  try { pos = await attendrePosition(); }
+  catch { fab.classList.remove("loading"); return toast("Active la localisation pour le mode urgence."); }
+  fab.classList.remove("loading");
+  // Tous les spots, sans filtres. Score = note moyenne, pénalisée par la distance (1 étoile par 200 m).
+  const cands = spots.map(enrichir).filter((s) => s.dist <= 1500);
+  if (!cands.length) return toast("Aucun spot à moins de 1,5 km. Courage !");
+  const best = cands.reduce((a, b) => (b.moyenne - b.dist / 200 > a.moyenne - a.dist / 200 ? b : a));
+  ouvrirDetail(best.id);
+  urgenceId = best.id;
+  urgenceLigne?.remove();
+  urgenceLigne = L.polyline([[pos.lat, pos.lng], [best.lat, best.lng]], { color: "#e5484d", weight: 5, dashArray: "2 10", lineCap: "round", interactive: false }).addTo(map);
+  renderDetail();
+  const b = L.latLngBounds([[pos.lat, pos.lng], [best.lat, best.lng]]);
+  map.flyToBounds(b, { paddingTopLeft: [40, 100], paddingBottomRight: [40, innerWidth < 900 ? innerHeight * 0.48 : 40], maxZoom: 18, duration: 0.6 });
+};
+
+// ---------- Potes et invitations (admin) ----------
+const potesDialog = $("#potes-dialog");
+$("#btn-potes").onclick = () => { $("#me-menu").hidden = true; $("#new-invite").hidden = true; renderPotes(); potesDialog.showModal(); };
+const lienInvitation = (code) => `${location.origin}${location.pathname}?invite=${encodeURIComponent(code)}`;
+function nouveauCode() {
+  const abc = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
+  const r = crypto.getRandomValues(new Uint8Array(24));
+  return [...r].map((x) => abc[x % abc.length]).join("");
+}
+$("#btn-new-invite").onclick = async () => {
+  const code = nouveauCode();
+  try { await store.createInvitation(code, Date.now() + 7 * 864e5); }
+  catch (err) { return toast("Impossible de créer le lien : " + err.message); }
+  $("#invite-link").value = lienInvitation(code);
+  $("#new-invite").hidden = false;
+};
+$("#btn-copy-invite").onclick = async () => {
+  try { await navigator.clipboard.writeText($("#invite-link").value); toast("Lien copié 👍"); }
+  catch { $("#invite-link").select(); toast("Sélectionné, copie-le à la main"); }
+};
+$("#btn-share-invite").onclick = async () => {
+  const url = $("#invite-link").value;
+  if (navigator.share) { try { await navigator.share({ title: "Spots à pisse", text: "Rejoins la carte des spots 💧", url }); } catch {} }
+  else $("#btn-copy-invite").click();
+};
+
+function renderPotes() {
+  const box = document.getElementById("potes-list");
+  if (!box) return;
+  const actives = invitations.filter((i) => (i.expire || 0) > Date.now()).sort((a, b) => (b.creeLe || 0) - (a.creeLe || 0));
+  const jour = (ms) => new Date(ms).toLocaleDateString("fr-FR", { day: "numeric", month: "short" });
+  box.innerHTML = `
+    <h3>Dans la bande · ${membres.length + 1}</h3>
+    <div class="pote"><span class="av">👑</span><span><b>Toi (admin)</b></span></div>
+    ${membres.map((m) => `<div class="pote"><span class="av">${esc(initiales(m.nom))}</span>
+        <span><b>${esc(m.nom)}</b><small>${esc(m.email || "")}${m.rejointLe ? " · depuis le " + jour(m.rejointLe) : ""}</small></span>
+        <button class="btn link danger" data-retirer="${esc(m.id)}">Retirer</button></div>`).join("")}
+    ${actives.length ? `<h3>Liens actifs · ${actives.length}</h3>` + actives.map((i) => `<div class="pote"><span class="av">🎟️</span>
+        <span><b>…${esc(i.id.slice(-6))}</b><small>expire le ${jour(i.expire)}</small></span>
+        <button class="btn link danger" data-annuler="${esc(i.id)}">Annuler</button></div>`).join("") : ""}`;
+  box.querySelectorAll("[data-retirer]").forEach((b) => (b.onclick = async () => {
+    if (!(await confirmer("Retirer ce pote ?", "Il ne verra plus la carte. Ses spots restent.", "Retirer"))) return;
+    try { await store.removeMembre(b.dataset.retirer); toast("Pote retiré"); } catch (err) { toast(err.message); }
+  }));
+  box.querySelectorAll("[data-annuler]").forEach((b) => (b.onclick = async () => {
+    try { await store.removeInvitation(b.dataset.annuler); toast("Lien annulé"); } catch (err) { toast(err.message); }
+  }));
+}
 
 // ---------- App installable ----------
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});

@@ -11,6 +11,11 @@ Carte privée des meilleurs spots de Strasbourg, pour Jimmy et ses potes.
 - **V2** : bouton « Me localiser », spot le plus proche et mieux noté à moins de 500 m, « Ajouter ici »
 - **V2** : chaque pote peut noter et commenter un spot, la carte affiche la moyenne
 - **V2** : types de spots (bar, nature, toilettes, ruelle, impasse, pleine rue, urgence, autre) et filtres par type et note minimum
+- **V3** : nouveau design pensé pour le téléphone (carte plein écran, panneau qui glisse, fiches de spot, viseur pour placer un spot)
+- **V3** : infos pratiques par spot (éclairé, discret, 24h/24, caméras)
+- **V3** : mode urgence 🚨 qui trouve le meilleur spot proche et trace le chemin
+- **V3** : spot du mois et classement des potes avec badges
+- **V3** : invitations par lien (7 jours), gérées depuis l'app par l'admin, sans toucher aux règles
 - **V2** : installable sur téléphone (icône sur l'écran d'accueil, plein écran)
 
 Tout est gratuit : site statique sur GitHub Pages, données sur le plan gratuit de Firebase.
@@ -28,8 +33,8 @@ dans ton navigateur. Pratique pour tester : `python3 -m http.server` puis http:/
 3. **Créer la base** : Firestore Database > Créer une base de données > région `eur3 (europe-west)` >
    démarrer en mode production.
 4. **Coller les règles** : Firestore > onglet Règles > colle le contenu de `firestore.rules`,
-   mets les adresses Gmail de tes potes dans la liste, puis « Publier ».
-   Pour ajouter un pote plus tard, il suffit de modifier cette liste.
+   mets ton adresse Gmail comme admin, puis « Publier ».
+   Pour ajouter un pote : menu de ton avatar > « Mes potes » > crée un lien d'invitation et envoie-le.
 5. **Récupérer la config** : Paramètres du projet (⚙️) > Tes applications > icône Web `</>` >
    donne un nom > copie l'objet `firebaseConfig` dans `firebase-config.js`.
 6. **Mettre en ligne** : sur GitHub, Settings > Pages > Source « Deploy from a branch » >

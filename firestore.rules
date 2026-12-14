@@ -2,22 +2,30 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // ✏️ Ajoute ici les adresses Gmail de tes potes (en minuscules), séparées par des virgules.
-    function estUnPote() {
-      return request.auth != null
-        && request.auth.token.email_verified == true
-        && request.auth.token.email.lower() in [
-          "jimmy.coelsch@gmail.com"
-        ];
+    // ---------- Qui a accès ----------
+    // L'admin (toi) : seule adresse à écrire ici. Les potes rejoignent avec un lien d'invitation.
+    function connecte() {
+      return request.auth != null && request.auth.token.email_verified == true;
     }
+    function estAdmin() {
+      return connecte() && request.auth.token.email.lower() in [
+        "jimmy.coelsch@gmail.com"
+      ];
+    }
+    function estMembre() {
+      return connecte() && exists(/databases/$(database)/documents/membres/$(request.auth.uid));
+    }
+    function estUnPote() { return estAdmin() || estMembre(); }
 
+    // ---------- Validation ----------
     function texte(v, max) { return v is string && v.size() <= max; }
     function note(v) { return v is int && v >= 1 && v <= 5; }
 
     function spotValide(s) {
-      return s.keys().hasOnly(["nom", "categorie", "note", "commentaire", "lat", "lng", "auteur", "auteurUid", "creeLe"])
+      return s.keys().hasOnly(["nom", "categorie", "infos", "note", "commentaire", "lat", "lng", "auteur", "auteurUid", "creeLe"])
         && texte(s.nom, 80) && s.nom.size() > 0
         && (!("categorie" in s) || s.categorie in ["bar", "nature", "toilettes", "ruelle", "impasse", "rue", "urgence", "autre"])
+        && (!("infos" in s) || (s.infos is list && s.infos.size() <= 4 && s.infos.hasOnly(["eclaire", "discret", "h24", "cameras"])))
         && note(s.note)
         && texte(s.commentaire, 500)
         && s.lat is number && s.lng is number
@@ -35,16 +43,43 @@ service cloud.firestore {
         && a.auteurUid == request.auth.uid;
     }
 
+    // ---------- Données ----------
     match /spots/{spotId} {
       allow read: if estUnPote();
       allow create: if estUnPote() && spotValide(request.resource.data);
-      allow delete: if estUnPote() && resource.data.auteurUid == request.auth.uid;
+      allow delete: if estUnPote() && (resource.data.auteurUid == request.auth.uid || estAdmin());
     }
 
     match /avis/{avisId} {
       allow read: if estUnPote();
       allow create, update: if estUnPote() && avisValide(avisId, request.resource.data);
-      allow delete: if estUnPote() && resource.data.auteurUid == request.auth.uid;
+      allow delete: if estUnPote() && (resource.data.auteurUid == request.auth.uid || estAdmin());
+    }
+
+    // ---------- Invitations ----------
+    // Seul l'admin crée, voit et annule les liens. Code long et aléatoire, valable 30 jours maximum.
+    match /invitations/{code} {
+      allow read, delete: if estAdmin();
+      allow create: if estAdmin()
+        && code.size() >= 20
+        && request.resource.data.keys().hasOnly(["creeLe", "expire", "creePar"])
+        && request.resource.data.expire is timestamp
+        && request.resource.data.expire <= request.time + duration.value(30, "d");
+    }
+
+    // Un pote rejoint la bande en créant sa propre fiche, uniquement avec un lien valide et pas expiré.
+    match /membres/{uid} {
+      allow read: if estUnPote();
+      allow create: if connecte()
+        && uid == request.auth.uid
+        && request.resource.data.keys().hasOnly(["nom", "email", "photo", "invite", "rejointLe"])
+        && texte(request.resource.data.nom, 100)
+        && request.resource.data.email == request.auth.token.email
+        && (request.resource.data.photo == null || texte(request.resource.data.photo, 1000))
+        && request.resource.data.invite is string
+        && exists(/databases/$(database)/documents/invitations/$(request.resource.data.invite))
+        && get(/databases/$(database)/documents/invitations/$(request.resource.data.invite)).data.expire > request.time;
+      allow delete: if estAdmin() || uid == request.auth.uid;
     }
   }
 }
