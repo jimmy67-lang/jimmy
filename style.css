@@ -576,3 +576,14 @@ input, textarea, select { font-size: 16px !important; }
 :root[data-theme="sombre"] .reacts button { background: #262b38; }
 :root[data-theme="sombre"] .reacts button.on { background: #3a3410; }
 :root[data-theme="sombre"] .reacts button span { color: #eef0f6; }
+
+/* ---------- Grades ---------- */
+.mon-grade { padding: 14px 16px; margin: 0 0 16px; border-radius: 18px; background: linear-gradient(135deg, #fff3a6, var(--jaune)); color: #14161f; }
+.mon-grade small { color: #3a3500; font-size: 13px; }
+.grade-top { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
+.grade-top b { display: block; font-size: 19px; font-weight: 800; }
+.grade-emoji { font-size: 38px; line-height: 1; }
+.grade-barre { height: 10px; border-radius: 5px; background: rgba(20,22,31,.15); overflow: hidden; margin-bottom: 6px; }
+.grade-barre span { display: block; height: 100%; border-radius: 5px; background: #14161f; }
+.grade-tag { display: block; font-size: 12px; font-weight: 700; color: var(--encre); opacity: .8; }
+:root[data-theme="sombre"] .grade-tag { color: #eef0f6; }

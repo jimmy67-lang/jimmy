@@ -1105,6 +1105,36 @@ const BADGES = [
   { id: "gout", emoji: "👑", label: "Bon goût (un spot à 4,5+)", test: (p) => p.spots.some((s) => s.moyenne >= 4.5 && s.nbNotes >= 3) },
 ];
 
+// ---------- Grades (selon les points du classement) ----------
+const GRADES = [
+  { min: 0, emoji: "💧", nom: "Goutte d'eau" },
+  { min: 20, emoji: "🚰", nom: "Petit robinet" },
+  { min: 50, emoji: "🌿", nom: "Arroseur de buissons" },
+  { min: 100, emoji: "🧱", nom: "Tagueur de murs" },
+  { min: 180, emoji: "🌊", nom: "Débit de fleuve" },
+  { min: 300, emoji: "🚒", nom: "Lance à incendie" },
+  { min: 450, emoji: "🗺️", nom: "Cartographe de la vessie" },
+  { min: 700, emoji: "👑", nom: "Empereur de la Pisse" },
+];
+const gradeDe = (pts) => { let i = 0; while (i + 1 < GRADES.length && pts >= GRADES[i + 1].min) i++; return { ...GRADES[i], i, suivant: GRADES[i + 1] }; };
+let gradeVu = null;
+function renderMonGrade(pts) {
+  const box = $("#mon-grade");
+  if (!box || !user) return;
+  const g = gradeDe(pts);
+  const pct = g.suivant ? Math.round(((pts - g.min) / (g.suivant.min - g.min)) * 100) : 100;
+  box.innerHTML = `<div class="grade-top"><span class="grade-emoji">${g.emoji}</span><div><small>Ton grade · ${pts} pts</small><b>${esc(g.nom)}</b></div></div>
+    <div class="grade-barre"><span style="width:${pct}%"></span></div>
+    <small>${g.suivant ? `Encore <b>${g.suivant.min - pts} pts</b> pour devenir ${g.suivant.emoji} ${esc(g.suivant.nom)}` : "Grade maximum atteint, respect 🫡"}</small>`;
+  // Montée de grade : petite fête.
+  const cle = `grade-${user.uid}`;
+  const avant = Number(localStorage.getItem(cle));
+  if (gradeVu === null) gradeVu = Number.isFinite(avant) && localStorage.getItem(cle) !== null ? avant : g.i;
+  if (g.i > gradeVu) toast(`Nouveau grade : ${g.emoji} ${g.nom} !`);
+  gradeVu = g.i;
+  try { localStorage.setItem(cle, String(g.i)); } catch {}
+}
+
 function renderClassement(all) {
   const potes = new Map();
   const get = (uid, nom) => {
@@ -1121,6 +1151,7 @@ function renderClassement(all) {
     return { ...p, badges, points: p.spots.length * 10 + p.nbAvis * 3 + p.nbLikes * 2 + badges.length * 5 };
   }).sort((a, b) => b.points - a.points);
 
+  renderMonGrade(liste.find((p) => user && p.uid === user.uid)?.points || 0);
   const medaille = ["🥇", "🥈", "🥉"];
   $("#classement-list").innerHTML = !liste.length
     ? '<div class="empty"><div>🏆</div>Personne au classement pour l\'instant.<br>Ajoute un spot pour ouvrir le bal !</div>'
@@ -1130,10 +1161,13 @@ function renderClassement(all) {
           <span class="rang">${medaille[i] || i + 1}</span>
           <span class="av">${esc(initiales(p.nom))}</span>
           <span class="qui"><b>${esc(p.nom)}${user && p.uid === user.uid ? " (toi)" : ""}</b>
+            <span class="grade-tag">${gradeDe(p.points).emoji} ${esc(gradeDe(p.points).nom)}</span>
             <small>${p.spots.length} spot${p.spots.length > 1 ? "s" : ""} · ${p.nbAvis} avis · ${p.nbLikes} ❤️</small>
             <span class="badges">${p.badges.map((b) => `<span title="${esc(b.label)}">${b.emoji}</span>`).join("")}</span></span>
           <span class="pts">${p.points}<small>pts</small></span>
         </li>`).join("")}</ol>
+      <h3 class="badges-titre">Les grades</h3>
+      <ul class="badges-liste">${GRADES.map((g) => `<li><span>${g.emoji}</span>${esc(g.nom)} · ${g.min} pts</li>`).join("")}</ul>
       <h3 class="badges-titre">Les badges</h3>
       <ul class="badges-liste">${BADGES.map((b) => `<li><span>${b.emoji}</span>${esc(b.label)}</li>`).join("")}</ul>`;
 }
