@@ -364,11 +364,11 @@ function renderUser() {
   const nom = monPseudo() || (DEMO ? user.displayName : "") || "";
   b.style.backgroundImage = ""; b.textContent = initiales(nom || "?");
   $("#me-name").textContent = nom ? `@${nom}` : "Pas encore de pseudo";
+  $("#tab-moi-ico").textContent = nom ? initiales(nom) : "👤";
+  $("#tab-moi-ico").classList.toggle("ini", !!nom);
   $("#btn-logout").hidden = !store?.logout;
   $("#btn-potes").hidden = !isAdmin;
 }
-$("#btn-me").onclick = (e) => { e.stopPropagation(); $("#me-menu").hidden = !$("#me-menu").hidden; };
-document.addEventListener("click", (e) => { if (!e.target.closest("#me-menu")) $("#me-menu").hidden = true; });
 $("#btn-logout").onclick = () => store.logout?.();
 
 let toastT;
@@ -407,13 +407,30 @@ function setSheet(state) {
   sheet.classList.remove("peek", "full", "min");
   sheet.classList.add(state);
   document.body.classList.toggle("sheet-full", state === "full");
+  document.body.classList.toggle("sheet-min", state === "min");
+  if (typeof majTabbar === "function") majTabbar();
+}
+const etatSheet = () => (sheet.classList.contains("full") ? "full" : sheet.classList.contains("min") ? "min" : "peek");
+const decalageSheet = () => new DOMMatrix(getComputedStyle(sheet).transform).m42;
+function finGlisse(dy, v, depuisContenu) {
+  sheet.classList.remove("dragging"); sheet.style.transform = "";
+  const cur = etatSheet();
+  if (depuisContenu) {
+    // Glisser vers le bas depuis le haut du contenu : fermer la fiche, sinon descendre le panneau.
+    if (dy > 90 || v > 0.6) { if (selId) fermerDetail(); else setSheet(cur === "full" ? "peek" : "min"); }
+    else setSheet(cur);
+    return;
+  }
+  if (dy < -40 || v < -0.5) setSheet(cur === "min" ? "peek" : "full");
+  else if (dy > 40 || v > 0.5) setSheet(cur === "full" ? "peek" : "min");
+  else setSheet(cur);
 }
 (() => {
   const grab = $("#grab");
   let y0 = null, t0 = 0, moved = false, base = 0;
   grab.addEventListener("pointerdown", (e) => {
     y0 = e.clientY; t0 = Date.now(); moved = false;
-    base = sheet.getBoundingClientRect().top;
+    base = decalageSheet();
     grab.setPointerCapture(e.pointerId);
   });
   grab.addEventListener("pointermove", (e) => {
@@ -422,23 +439,41 @@ function setSheet(state) {
     if (Math.abs(dy) > 4) moved = true;
     if (!moved) return;
     sheet.classList.add("dragging");
-    const top = Math.max(innerHeight - sheet.offsetHeight, base + dy);
-    sheet.style.transform = `translateY(${top - (innerHeight - sheet.offsetHeight)}px)`;
+    sheet.style.transform = `translateY(${Math.max(0, base + dy)}px)`;
   });
   const end = (e) => {
     if (y0 == null) return;
     const dy = e.clientY - y0, v = dy / Math.max(1, Date.now() - t0);
-    sheet.classList.remove("dragging"); sheet.style.transform = "";
     y0 = null;
-    const cur = sheet.classList.contains("full") ? "full" : sheet.classList.contains("min") ? "min" : "peek";
-    if (!moved) return setSheet(cur === "full" ? "peek" : "full");
-    if (dy < -40 || v < -0.5) setSheet(cur === "min" ? "peek" : "full");
-    else if (dy > 40 || v > 0.5) setSheet(cur === "full" ? "peek" : "min");
-    else setSheet(cur);
+    if (!moved) { sheet.classList.remove("dragging"); sheet.style.transform = ""; return setSheet(etatSheet() === "full" ? "peek" : "full"); }
+    finGlisse(dy, v, false);
   };
   grab.addEventListener("pointerup", end);
   grab.addEventListener("pointercancel", end);
 })();
+// Tirer le contenu vers le bas quand il est déjà en haut : le panneau suit le doigt.
+for (const v of ["#view-list", "#view-detail"]) {
+  const el = $(v);
+  let y0 = null, t0 = 0, base = 0, tire = false, dy = 0;
+  el.addEventListener("touchstart", (e) => {
+    if (el.scrollTop > 0 || e.touches.length > 1) { y0 = null; return; }
+    y0 = e.touches[0].clientY; t0 = Date.now(); base = decalageSheet(); tire = false; dy = 0;
+  }, { passive: true });
+  el.addEventListener("touchmove", (e) => {
+    if (y0 == null) return;
+    dy = e.touches[0].clientY - y0;
+    if (!tire && (dy < 8 || el.scrollTop > 0)) { if (dy < 0) y0 = null; return; }
+    tire = true;
+    e.preventDefault();
+    sheet.classList.add("dragging");
+    sheet.style.transform = `translateY(${Math.max(0, base + dy)}px)`;
+  }, { passive: false });
+  el.addEventListener("touchend", () => {
+    if (y0 == null) return;
+    y0 = null;
+    if (tire) finGlisse(dy, dy / Math.max(1, Date.now() - t0), true);
+  });
+}
 for (const v of ["#view-list", "#view-detail"]) $(v).addEventListener("scroll", (e) => { if (e.target.scrollTop > 30 && !sheet.classList.contains("full")) setSheet("full"); }, { passive: true });
 map.on("click", () => { if (selId) fermerDetail(); else if (!sheet.classList.contains("min")) setSheet("min"); });
 map.on("dragstart", () => { if (sheet.classList.contains("full")) setSheet("peek"); });
@@ -637,6 +672,7 @@ function renderChips() {
     `<button class="chip note${filtres.aimes ? " on" : ""}" data-aimes>${filtres.aimes ? "❤️" : "🤍"} Aimés</button>` +
     `<button class="chip note${filtres.min ? " on" : ""}" data-note>★ ${filtres.min ? filtres.min + (filtres.min < 5 ? "+" : "") : "Toutes notes"}</button>` +
     CATEGORIES.map((x) => `<button class="chip${!tout && filtres.cats.has(x.id) ? " on" : ""}" data-cat="${x.id}">${x.emoji} ${esc(x.label)}</button>`).join("");
+  if (typeof majBoutonFiltres === "function") majBoutonFiltres();
   c.querySelector("[data-wc]").onclick = () => { filtres.wc = !filtres.wc; savePrefs(); renderChips(); afficherToilettes(); };
   c.querySelector("[data-aimes]").onclick = () => { filtres.aimes = !filtres.aimes; savePrefs(); renderChips(); render(); };
   c.querySelector("[data-note]").onclick = () => {
@@ -652,11 +688,27 @@ function renderChips() {
   }));
 }
 renderChips();
+const filtresDialog = $("#filtres-dialog");
+function majBoutonFiltres() {
+  const n = (filtres.cats.size !== CATEGORIES.length ? 1 : 0) + (filtres.min ? 1 : 0) + (filtres.aimes ? 1 : 0) + (filtres.wc ? 0 : 1);
+  $("#btn-filtres").textContent = n ? `⚙️ Filtres · ${n}` : "⚙️ Filtres";
+  $("#btn-filtres").classList.toggle("on", n > 0);
+}
+$("#btn-filtres").onclick = () => filtresDialog.showModal();
+$("#btn-filtres-reset").onclick = () => {
+  filtres.cats = new Set(CATEGORIES.map((x) => x.id)); filtres.min = 0; filtres.aimes = false; filtres.wc = true;
+  savePrefs(); renderChips(); render(); afficherToilettes();
+};
+majBoutonFiltres();
 
 // ---------- Toilettes publiques (données ouvertes, fichier statique) ----------
 // Sources : Eurométropole de Strasbourg (accès gratuit) et OpenStreetMap. Mise à jour : outils/maj_toilettes.py
 let toilettes = [];
-const coucheWC = L.layerGroup();
+// Regroupées en bulles quand on dézoome, pour ne pas noyer la carte.
+const coucheWC = L.markerClusterGroup ? L.markerClusterGroup({
+  maxClusterRadius: 80, disableClusteringAtZoom: 16, showCoverageOnHover: false, spiderfyOnMaxZoom: false,
+  iconCreateFunction: (c) => L.divIcon({ className: "wc-cluster", html: `<div><span>WC</span><b>${c.getChildCount()}</b></div>`, iconSize: [34, 34] }),
+}) : L.layerGroup();
 const PRIX = {
   gratuit: { badge: "0€", cls: "gratuit", txt: "Gratuit", emoji: "✅" },
   payant: { badge: "€", cls: "payant", txt: "Payant", emoji: "💶" },
@@ -863,13 +915,36 @@ $("#btn-avis-del").onclick = async () => {
   catch (err) { toast("Impossible de retirer ton avis : " + err.message); }
 };
 
-// ---------- Onglets ----------
-document.querySelectorAll(".tabs button").forEach((b) => (b.onclick = () => {
-  document.querySelectorAll(".tabs button").forEach((x) => x.classList.toggle("on", x === b));
-  $("#pane-spots").hidden = b.dataset.tab !== "spots";
-  $("#pane-classement").hidden = b.dataset.tab !== "classement";
-  if (b.dataset.tab === "classement") setSheet("full");
+// ---------- Barre d'onglets (en bas, à portée de pouce) ----------
+let paneCourant = "spots";
+function majTabbar() {
+  const actif = sheet.classList.contains("min") ? "carte" : paneCourant;
+  document.querySelectorAll("#tabbar [data-tab]").forEach((x) => x.classList.toggle("on", x.dataset.tab === actif));
+}
+function afficherPane(nom) {
+  paneCourant = nom;
+  for (const n of ["spots", "classement", "moi"]) $(`#pane-${n}`).hidden = n !== nom;
+  $("#view-list").scrollTop = 0;
+}
+document.querySelectorAll("#tabbar [data-tab]").forEach((b) => (b.onclick = () => {
+  const tab = b.dataset.tab;
+  if (selId) fermerDetail();
+  if (tab === "carte") { setSheet("min"); return; }
+  const deja = paneCourant === tab && !sheet.classList.contains("min");
+  afficherPane(tab);
+  setSheet(tab === "spots" ? (deja && !sheet.classList.contains("full") ? "full" : "peek") : "full");
 }));
+$("#fab-add").onclick = () => $("#btn-add").click();
+majTabbar();
+// Raccourci « Urgence » (appui long sur l'icône de l'app, Android) : ouvre directement le choix d'urgence.
+if (new URLSearchParams(location.search).has("urgence")) {
+  history.replaceState(null, "", location.pathname + (DEMO ? "?demo" : ""));
+  setTimeout(() => $("#btn-urgence").click(), 1200);
+}
+if (new URLSearchParams(location.search).has("ajouter")) {
+  history.replaceState(null, "", location.pathname + (DEMO ? "?demo" : ""));
+  setTimeout(() => $("#btn-add").click(), 1200);
+}
 
 // ---------- Classement et badges ----------
 const BADGES = [
@@ -902,7 +977,7 @@ function renderClassement(all) {
   }).sort((a, b) => b.points - a.points);
 
   const medaille = ["🥇", "🥈", "🥉"];
-  $("#pane-classement").innerHTML = !liste.length
+  $("#classement-list").innerHTML = !liste.length
     ? '<div class="empty"><div>🏆</div>Personne au classement pour l\'instant.<br>Ajoute un spot pour ouvrir le bal !</div>'
     : `<p class="bareme">10 pts par spot · 3 pts par avis · 2 pts par ❤️ reçu · 5 pts par badge</p>
       <ol class="classement">${liste.map((p, i) => `
@@ -1108,8 +1183,9 @@ function urgenceToilettes(t, pos) {
   const b = L.latLngBounds([[pos.lat, pos.lng], [t.lat, t.lng]]);
   map.flyToBounds(b, { paddingTopLeft: [40, 330], paddingBottomRight: [40, 120], maxZoom: 18, duration: 0.6 });
   map.once("moveend", () => {
-    marqueursWC.get(t.id)?.openPopup();
-    demarrerDecompte(t, pos, majPopupUrgence);
+    const m = marqueursWC.get(t.id);
+    const go = () => { m?.openPopup(); demarrerDecompte(t, pos, majPopupUrgence); };
+    if (m && coucheWC.zoomToShowLayer) coucheWC.zoomToShowLayer(m, go); else go();
   });
 }
 
