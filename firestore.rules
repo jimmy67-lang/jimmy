@@ -2,29 +2,48 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // ✏️ Mets ici les adresses Gmail de tes potes (en minuscules).
+    // ✏️ Ajoute ici les adresses Gmail de tes potes (en minuscules), séparées par des virgules.
     function estUnPote() {
       return request.auth != null
         && request.auth.token.email_verified == true
         && request.auth.token.email.lower() in [
-          "adresse.de.jimmy@gmail.com",
-          "un.pote@gmail.com"
+          "jimmy.coelsch@gmail.com"
         ];
     }
 
+    function texte(v, max) { return v is string && v.size() <= max; }
+    function note(v) { return v is int && v >= 1 && v <= 5; }
+
     function spotValide(s) {
-      return s.keys().hasOnly(["nom", "note", "commentaire", "lat", "lng", "auteur", "auteurUid", "creeLe"])
-        && s.nom is string && s.nom.size() > 0 && s.nom.size() <= 80
-        && s.note is int && s.note >= 1 && s.note <= 5
-        && s.commentaire is string && s.commentaire.size() <= 500
+      return s.keys().hasOnly(["nom", "categorie", "note", "commentaire", "lat", "lng", "auteur", "auteurUid", "creeLe"])
+        && texte(s.nom, 80) && s.nom.size() > 0
+        && (!("categorie" in s) || s.categorie in ["bar", "nature", "toilettes", "urgence", "autre"])
+        && note(s.note)
+        && texte(s.commentaire, 500)
         && s.lat is number && s.lng is number
-        && s.auteur is string && s.auteur.size() <= 100
+        && texte(s.auteur, 100)
         && s.auteurUid == request.auth.uid;
+    }
+
+    // Un avis par pote et par spot : son id vaut "<idDuSpot>_<uidDuPote>".
+    function avisValide(id, a) {
+      return a.keys().hasOnly(["spotId", "note", "commentaire", "auteur", "auteurUid", "creeLe"])
+        && a.spotId is string && id == a.spotId + "_" + request.auth.uid
+        && note(a.note)
+        && texte(a.commentaire, 500)
+        && texte(a.auteur, 100)
+        && a.auteurUid == request.auth.uid;
     }
 
     match /spots/{spotId} {
       allow read: if estUnPote();
       allow create: if estUnPote() && spotValide(request.resource.data);
+      allow delete: if estUnPote() && resource.data.auteurUid == request.auth.uid;
+    }
+
+    match /avis/{avisId} {
+      allow read: if estUnPote();
+      allow create, update: if estUnPote() && avisValide(avisId, request.resource.data);
       allow delete: if estUnPote() && resource.data.auteurUid == request.auth.uid;
     }
   }

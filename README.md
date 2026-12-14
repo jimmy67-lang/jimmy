@@ -8,12 +8,16 @@ Carte privée des meilleurs spots de Strasbourg, pour Jimmy et ses potes.
 - Spots partagés entre potes en temps réel (Firebase Firestore)
 - Connexion Google, réservée aux adresses listées dans `firestore.rules`
 - Chacun peut supprimer ses propres spots
+- **V2** : bouton « Me localiser », spot le plus proche et mieux noté à moins de 500 m, « Ajouter ici »
+- **V2** : chaque pote peut noter et commenter un spot, la carte affiche la moyenne
+- **V2** : types de spots (bar, nature, toilettes, urgence, autre) et filtres par type et note minimum
+- **V2** : installable sur téléphone (icône sur l'écran d'accueil, plein écran)
 
 Tout est gratuit : site statique sur GitHub Pages, données sur le plan gratuit de Firebase.
 
 ## Mode démo
 
-Tant que `firebase-config.js` est vide, l'app marche en mode démo : les spots restent
+Tant que `firebase-config.js` est vide, ou si on ajoute `?demo` à l'adresse, l'app marche en mode démo : les spots restent
 dans ton navigateur. Pratique pour tester : `python3 -m http.server` puis http://localhost:8000.
 
 ## Mise en route (une seule fois, ~10 min)
