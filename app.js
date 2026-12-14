@@ -826,15 +826,22 @@ $("#btn-photo-del").onclick = async () => {
 };
 
 // ---------- Mode nuit ----------
-// Auto : sombre de 20 h à 7 h (heure du téléphone). Sinon clair ou sombre au choix.
-const THEMES = { auto: "🌗 Thème : auto (nuit à 20 h)", clair: "☀️ Thème : clair", sombre: "🌙 Thème : sombre" };
+// Auto : sombre de 17 h à 7 h à l'heure d'hiver, de 20 h à 7 h à l'heure d'été
+// (on suit le changement d'heure du téléphone). Sinon clair ou sombre au choix.
+function heureEte(d = new Date()) {
+  const an = d.getFullYear();
+  const hiver = Math.max(new Date(an, 0, 1).getTimezoneOffset(), new Date(an, 6, 1).getTimezoneOffset());
+  return d.getTimezoneOffset() < hiver;
+}
+function debutNuit() { return heureEte() ? 20 : 17; }
+const THEMES = { auto: () => `🌗 Thème : auto (nuit à ${debutNuit()} h)`, clair: "☀️ Thème : clair", sombre: "🌙 Thème : sombre" };
 function appliquerTheme() {
   const t = prefs.theme || "auto";
   const h = new Date().getHours();
-  const sombre = t === "sombre" || (t === "auto" && (h >= 20 || h < 7));
+  const sombre = t === "sombre" || (t === "auto" && (h >= debutNuit() || h < 7));
   document.documentElement.dataset.theme = sombre ? "sombre" : "clair";
   document.querySelector('meta[name="theme-color"]').content = sombre ? "#14161f" : "#ffd400";
-  $("#btn-theme").textContent = THEMES[t];
+  $("#btn-theme").textContent = typeof THEMES[t] === "function" ? THEMES[t]() : THEMES[t];
 }
 $("#btn-theme").onclick = (e) => {
   e.stopPropagation();
@@ -977,23 +984,74 @@ if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catc
 let installEvt = null;
 const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone;
 const banner = $("#install");
+const ua = navigator.userAgent;
+const ios = /iphone|ipad|ipod/i.test(ua) || (/macintosh/i.test(ua) && navigator.maxTouchPoints > 1);
+if (standalone) $("#btn-install-menu").hidden = true;
+
 window.addEventListener("beforeinstallprompt", (e) => {
   e.preventDefault();
   installEvt = e;
+  if (standalone) return;
   banner.innerHTML = '<span>📲 Installe l\'app sur ton écran d\'accueil</span><button class="btn dark" id="btn-install">Installer</button>';
   banner.hidden = false;
-  $("#btn-install-menu").hidden = false;
   $("#btn-install").onclick = installer;
 });
+window.addEventListener("appinstalled", () => {
+  installEvt = null; banner.hidden = true; $("#btn-install-menu").hidden = true;
+  toast("App installée 🎉");
+});
+
+// Étapes à suivre quand le navigateur ne propose pas l'installation en un clic.
+function etapesInstall() {
+  if (ios && /crios|fxios|edgios/i.test(ua)) return {
+    intro: "Sur iPhone, tu peux installer l'app depuis ce navigateur :",
+    etapes: ["Touche le bouton Partager (le carré avec une flèche, en haut à droite à côté de l'adresse).", "Choisis « Sur l'écran d'accueil » (fais défiler la liste si besoin).", "Touche « Ajouter ». Si tu ne vois pas l'option, ouvre le site dans Safari et refais ces étapes."],
+  };
+  if (ios) return {
+    intro: "Sur iPhone, l'installation se fait depuis Safari :",
+    etapes: ["Touche le bouton Partager (le carré avec une flèche vers le haut). Si tu ne le vois pas, touche d'abord « ⋯ » en bas à droite.", "Fais défiler et choisis « Sur l'écran d'accueil ».", "Touche « Ajouter » en haut à droite. L'icône Spots apparaît sur ton écran d'accueil."],
+  };
+  if (/samsungbrowser/i.test(ua)) return {
+    intro: "Sur Samsung Internet :",
+    etapes: ["Touche le menu ☰ en bas à droite.", "Choisis « Ajouter page à » puis « Écran d'accueil »."],
+  };
+  if (/firefox/i.test(ua) && /android/i.test(ua)) return {
+    intro: "Sur Firefox pour Android :",
+    etapes: ["Touche le menu ⋮.", "Choisis « Installer » ou « Ajouter à l'écran d'accueil »."],
+  };
+  if (/android/i.test(ua)) return {
+    intro: "Sur Android, avec Chrome :",
+    etapes: ["Touche le menu ⋮ en haut à droite.", "Choisis « Installer l'application » ou « Ajouter à l'écran d'accueil ».", "Si rien n'apparaît, recharge la page une fois puis réessaie."],
+  };
+  return {
+    intro: "Sur ordinateur, avec Chrome ou Edge :",
+    etapes: ["Clique sur l'icône d'installation à droite de la barre d'adresse (un écran avec une flèche).", "Ou passe par le menu ⋮, puis « Caster, enregistrer et partager », puis « Installer la page en tant qu'application »."],
+  };
+}
+function aideInstall() {
+  const { intro, etapes } = etapesInstall();
+  $("#install-intro").textContent = intro;
+  $("#install-steps").innerHTML = etapes.map((e) => `<li>${esc(e)}</li>`).join("");
+  $("#me-menu").hidden = true;
+  $("#install-dialog").showModal();
+}
 async function installer() {
-  if (!installEvt) return;
-  installEvt.prompt(); await installEvt.userChoice; installEvt = null;
-  banner.hidden = true; $("#btn-install-menu").hidden = true;
+  if (installEvt) {
+    const evt = installEvt; installEvt = null;
+    try {
+      evt.prompt();
+      const { outcome } = await evt.userChoice;
+      if (outcome === "accepted") { banner.hidden = true; $("#btn-install-menu").hidden = true; }
+      return;
+    } catch { /* on montre les étapes à la place */ }
+  }
+  aideInstall();
 }
 $("#btn-install-menu").onclick = installer;
-if (!standalone && /iphone|ipad|ipod/i.test(navigator.userAgent) && !localStorage.getItem("ios-tip")) {
-  banner.innerHTML = '<span>📲 Pour installer l\'app : bouton Partager, puis « Sur l\'écran d\'accueil »</span><button class="btn ghost" id="btn-tip">OK</button>';
+if (!standalone && ios && !localStorage.getItem("ios-tip")) {
+  banner.innerHTML = '<span>📲 Installe l\'app sur ton écran d\'accueil</span><button class="btn dark" id="btn-install">Comment ?</button><button class="btn ghost" id="btn-tip">✕</button>';
   banner.hidden = false;
+  $("#btn-install").onclick = aideInstall;
   $("#btn-tip").onclick = () => { banner.hidden = true; try { localStorage.setItem("ios-tip", "1"); } catch {} };
 }
 

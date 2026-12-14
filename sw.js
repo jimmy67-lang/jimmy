@@ -1,6 +1,6 @@
 // Service worker minimal : rend l'app installable et garde l'interface en cache.
 // Réseau d'abord (pour toujours avoir la dernière version), cache en secours hors ligne.
-const CACHE = "spots-v8";
+const CACHE = "spots-v10";
 const SHELL = ["./", "index.html", "style.css", "app.js", "firebase-config.js", "manifest.webmanifest", "icons/icon-192.png"];
 
 self.addEventListener("install", (e) => {
