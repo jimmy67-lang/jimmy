@@ -1,0 +1,31 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ✏️ Mets ici les adresses Gmail de tes potes (en minuscules).
+    function estUnPote() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email.lower() in [
+          "adresse.de.jimmy@gmail.com",
+          "un.pote@gmail.com"
+        ];
+    }
+
+    function spotValide(s) {
+      return s.keys().hasOnly(["nom", "note", "commentaire", "lat", "lng", "auteur", "auteurUid", "creeLe"])
+        && s.nom is string && s.nom.size() > 0 && s.nom.size() <= 80
+        && s.note is int && s.note >= 1 && s.note <= 5
+        && s.commentaire is string && s.commentaire.size() <= 500
+        && s.lat is number && s.lng is number
+        && s.auteur is string && s.auteur.size() <= 100
+        && s.auteurUid == request.auth.uid;
+    }
+
+    match /spots/{spotId} {
+      allow read: if estUnPote();
+      allow create: if estUnPote() && spotValide(request.resource.data);
+      allow delete: if estUnPote() && resource.data.auteurUid == request.auth.uid;
+    }
+  }
+}
