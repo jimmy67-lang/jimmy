@@ -4,21 +4,67 @@ const SDK = "https://www.gstatic.com/firebasejs/13.5.0";
 const STRASBOURG = [48.5839, 7.7455];
 const DEMO = !firebaseConfig.apiKey || new URLSearchParams(location.search).has("demo");
 
-export const CATEGORIES = [
+const CATEGORIES = [
   { id: "bar", label: "Bar / resto", emoji: "🍺" },
   { id: "nature", label: "Nature", emoji: "🌳" },
-  { id: "toilettes", label: "Toilettes publiques", emoji: "🚻" },
+  { id: "toilettes", label: "Toilettes", emoji: "🚻" },
+  { id: "ruelle", label: "Ruelle", emoji: "🧱" },
+  { id: "impasse", label: "Impasse", emoji: "🚧" },
+  { id: "rue", label: "Pleine rue", emoji: "🏙️" },
   { id: "urgence", label: "Urgence", emoji: "🚨" },
   { id: "autre", label: "Autre", emoji: "💧" },
 ];
 const catOf = (id) => CATEGORIES.find((c) => c.id === id) || CATEGORIES[CATEGORIES.length - 1];
+const NOTES_MIN = [0, 3, 4, 5];
+const INFOS = [
+  { id: "eclaire", label: "Éclairé", emoji: "💡" },
+  { id: "discret", label: "Discret", emoji: "🤫" },
+  { id: "h24", label: "Accessible 24h/24", emoji: "🕐" },
+  { id: "cameras", label: "Caméras", emoji: "📹", alerte: true },
+];
+const infoOf = (id) => INFOS.find((i) => i.id === id);
+const MOIS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const etoiles = (n) => { const r = Math.round(n); return "★".repeat(r) + "☆".repeat(5 - r); };
-const date = (ms) => (ms ? new Date(ms).toLocaleDateString("fr-FR", { day: "numeric", month: "short", year: "numeric" }) : "");
-const noteTxt = (n) => n.toLocaleString("fr-FR", { maximumFractionDigits: 1 });
-const distTxt = (m) => (m < 1000 ? `${Math.round(m / 10) * 10} m` : `${(m / 1000).toLocaleString("fr-FR", { maximumFractionDigits: 1 })} km`);
+const date = (ms) => (ms ? new Date(ms).toLocaleDateString("fr-FR", { day: "numeric", month: "short" }) : "");
+const noteTxt = (n) => n.toLocaleString("fr-FR", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const distTxt = (m) => (m < 1000 ? `${Math.max(10, Math.round(m / 10) * 10)} m` : `${(m / 1000).toLocaleString("fr-FR", { maximumFractionDigits: 1 })} km`);
+const marche = (m) => { const min = Math.max(1, Math.round(m / 80)); return `${min} min à pied`; };
+const initiales = (n) => String(n || "?").trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
+const couleur = (n) => (n >= 4 ? "#ffd400" : n >= 2.5 ? "#ff9f1c" : "#e5484d");
+const niveau = (n) => (n >= 4 ? "" : n >= 2.5 ? "mid" : "low");
+
+// Lien d'itinéraire à pied : Plans sur iPhone, Google Maps (navigation directe) ailleurs.
+const IOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
+function lienItineraire(s) {
+  return IOS
+    ? `https://maps.apple.com/?daddr=${s.lat},${s.lng}&dirflg=w`
+    : `https://www.google.com/maps/dir/?api=1&destination=${s.lat},${s.lng}&travelmode=walking&dir_action=navigate`;
+}
+
+// Réduit une photo (max 1280 px, JPEG) pour qu'elle tienne dans Firestore (< 300 Ko).
+async function compresser(file) {
+  const img = await new Promise((res, rej) => {
+    const i = new Image();
+    i.onload = () => res(i); i.onerror = () => rej(new Error("Image illisible"));
+    i.src = URL.createObjectURL(file);
+  });
+  let max = 1280, q = 0.72, data;
+  for (let essai = 0; essai < 6; essai++) {
+    const r = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement("canvas");
+    c.width = Math.round(img.naturalWidth * r); c.height = Math.round(img.naturalHeight * r);
+    c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+    data = c.toDataURL("image/jpeg", q);
+    if (data.length < 300000) break;
+    max *= 0.8; q = Math.max(0.5, q - 0.06);
+  }
+  URL.revokeObjectURL(img.src);
+  if (data.length >= 390000) throw new Error("Photo trop lourde");
+  return data;
+}
 
 function distance(a, b) {
   const R = 6371000, rad = Math.PI / 180;
@@ -32,83 +78,164 @@ let user = null;
 let spots = [];
 let avis = [];
 let position = null;
-let openId = null;
+let selId = null;
+let urgenceId = null;
 const prefs = (() => { try { return JSON.parse(localStorage.getItem("spots-prefs")) || {}; } catch { return {}; } })();
 const filtres = { cats: new Set(prefs.cats || CATEGORIES.map((c) => c.id)), min: prefs.min || 0 };
 const savePrefs = () => { try { localStorage.setItem("spots-prefs", JSON.stringify({ cats: [...filtres.cats], min: filtres.min })); } catch {} };
 
 // ---------- Carte ----------
-const map = L.map("map").setView(STRASBOURG, 14);
-L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+const map = L.map("map", { zoomControl: false, attributionControl: true, maxZoom: 19 }).setView(STRASBOURG, 14);
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
   maxZoom: 19,
+  className: "tuiles",
   attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
 }).addTo(map);
-const icons = Object.fromEntries(CATEGORIES.map((c) => [c.id, L.divIcon({ className: "pin", html: c.emoji, iconSize: [28, 28], iconAnchor: [14, 26], popupAnchor: [0, -24] })]));
 const markers = new Map();
 let meMarker = null, meCircle = null;
+const mkIcon = (s, sel) => L.divIcon({
+  className: "mk" + (sel ? " sel" : ""),
+  html: `<div style="--c:${couleur(s.moyenne)}"><span>${catOf(s.categorie).emoji}</span></div>`,
+  iconSize: [42, 42], iconAnchor: [21, 46],
+});
 
 // ---------- Stockage (Firebase ou démo locale) ----------
 let store;
+let isAdmin = false;
+let invitations = [];
+let membres = [];
+const inviteCode = (() => {
+  const q = new URLSearchParams(location.search).get("invite");
+  if (q) { try { sessionStorage.setItem("invite", q); } catch {} return q; }
+  try { return sessionStorage.getItem("invite"); } catch { return null; }
+})();
+function oublierInvitation() {
+  try { sessionStorage.removeItem("invite"); } catch {}
+  if (location.search.includes("invite=")) history.replaceState(null, "", location.pathname + (DEMO ? "?demo" : ""));
+}
 
 if (DEMO) {
   const read = (k) => { try { return JSON.parse(localStorage.getItem(k) || "[]"); } catch { return []; } };
   const write = (k, v) => localStorage.setItem(k, JSON.stringify(v));
   let cbS = () => {}, cbA = () => {};
-  const emit = () => { cbS(read("spots-demo")); cbA(read("avis-demo")); };
-  user = { uid: "demo", displayName: "Mode démo" };
+  const photoCbs = new Set();
+  const emit = () => { cbS(read("spots-demo")); cbA(read("avis-demo")); invitations = read("invit-demo"); membres = read("membres-demo"); renderPotes(); };
+  user = { uid: "demo", displayName: "Mode démo", email: "demo@exemple.fr" };
+  isAdmin = true;
   store = {
     watch(s, a) { cbS = s; cbA = a; emit(); },
-    async addSpot(spot) { write("spots-demo", [...read("spots-demo"), { ...spot, id: crypto.randomUUID(), creeLe: Date.now() }]); emit(); },
-    async removeSpot(id) { write("spots-demo", read("spots-demo").filter((s) => s.id !== id)); emit(); },
+    async addSpot(spot) { const id = crypto.randomUUID(); write("spots-demo", [...read("spots-demo"), { ...spot, id, creeLe: Date.now() }]); emit(); return id; },
+    async removeSpot(id) {
+      write("spots-demo", read("spots-demo").filter((s) => s.id !== id));
+      write("photos-demo", read("photos-demo").filter((x) => x.spotId !== id));
+      emit(); photoCbs.forEach((cb) => cb());
+    },
+    watchPhotos(spotId, cb) {
+      const f = () => cb(read("photos-demo").filter((x) => x.spotId === spotId));
+      photoCbs.add(f); f();
+      return () => photoCbs.delete(f);
+    },
+    async addPhoto(spotId, data) {
+      write("photos-demo", [...read("photos-demo"), { id: crypto.randomUUID(), spotId, data, auteur: user.displayName, auteurUid: user.uid, creeLe: Date.now() }]);
+      photoCbs.forEach((cb) => cb());
+    },
+    async removePhoto(id) { write("photos-demo", read("photos-demo").filter((x) => x.id !== id)); photoCbs.forEach((cb) => cb()); },
     async setAvis(spotId, data) {
       const id = `${spotId}_${user.uid}`;
       write("avis-demo", [...read("avis-demo").filter((x) => x.id !== id), { ...data, id, spotId, auteurUid: user.uid, creeLe: Date.now() }]);
       emit();
     },
     async removeAvis(spotId) { write("avis-demo", read("avis-demo").filter((x) => x.id !== `${spotId}_${user.uid}`)); emit(); },
+    async createInvitation(code, expire) { write("invit-demo", [...read("invit-demo"), { id: code, expire, creeLe: Date.now() }]); emit(); },
+    async removeInvitation(code) { write("invit-demo", read("invit-demo").filter((x) => x.id !== code)); emit(); },
+    async removeMembre(uid) { write("membres-demo", read("membres-demo").filter((x) => x.id !== uid)); emit(); },
   };
-  renderUser();
-  store.watch(onSpots, onAvis);
+  oublierInvitation();
+  // Attendre que tout le script soit chargé avant le premier affichage.
+  setTimeout(() => { renderUser(); store.watch(onSpots, onAvis); });
 } else {
   const { initializeApp } = await import(`${SDK}/firebase-app.js`);
   const { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged } = await import(`${SDK}/firebase-auth.js`);
-  const { getFirestore, collection, addDoc, deleteDoc, setDoc, doc, onSnapshot, serverTimestamp } = await import(`${SDK}/firebase-firestore.js`);
+  const { getFirestore, collection, addDoc, deleteDoc, setDoc, doc, onSnapshot, serverTimestamp, Timestamp, query, where, getDocs } = await import(`${SDK}/firebase-firestore.js`);
 
   const app = initializeApp(firebaseConfig);
   const auth = getAuth(app);
   const db = getFirestore(app);
   const unsubs = [];
-  const toList = (snap) => snap.docs.map((d) => { const v = d.data(); return { ...v, id: d.id, creeLe: v.creeLe?.toMillis?.() }; });
+  const ms = (v) => v?.toMillis?.() ?? v;
+  const toList = (snap) => snap.docs.map((d) => { const v = d.data(); return { ...v, id: d.id, creeLe: ms(v.creeLe), expire: ms(v.expire), rejointLe: ms(v.rejointLe) }; });
   const onErr = (err) => {
-    if (err.code === "permission-denied") showLogin("Ce compte n'est pas sur la liste des potes. Demande à Jimmy de t'ajouter.");
+    if (err.code === "permission-denied") showLogin(
+      inviteCode ? "Cette invitation n'est plus valable. Demande un nouveau lien à Jimmy."
+                 : "Tu n'es pas encore dans la bande. Demande un lien d'invitation à Jimmy.");
     else console.error(err);
   };
 
   store = {
     watch(s, a) {
       unsubs.push(onSnapshot(collection(db, "spots"), (snap) => s(toList(snap)), onErr));
-      unsubs.push(onSnapshot(collection(db, "avis"), (snap) => a(toList(snap)), (e) => console.error(e)));
+      unsubs.push(onSnapshot(collection(db, "avis"), (snap) => a(toList(snap)), () => {}));
+      unsubs.push(onSnapshot(collection(db, "membres"), (snap) => { membres = toList(snap); renderPotes(); }, () => {}));
+      // Seul l'admin a le droit de lire les invitations : si ça passe, on est admin.
+      unsubs.push(onSnapshot(collection(db, "invitations"),
+        (snap) => { isAdmin = true; invitations = toList(snap); renderUser(); renderPotes(); },
+        () => { isAdmin = false; renderUser(); }));
     },
-    addSpot: (spot) => addDoc(collection(db, "spots"), { ...spot, creeLe: serverTimestamp() }),
-    removeSpot: (id) => deleteDoc(doc(db, "spots", id)),
+    addSpot: async (spot) => (await addDoc(collection(db, "spots"), { ...spot, creeLe: serverTimestamp() })).id,
+    async removeSpot(id) {
+      // Supprimer aussi les photos du spot (celles qu'on a le droit de supprimer).
+      const ph = await getDocs(query(collection(db, "photos"), where("spotId", "==", id))).catch(() => null);
+      await Promise.allSettled((ph?.docs || []).map((d) => deleteDoc(d.ref)));
+      await deleteDoc(doc(db, "spots", id));
+    },
+    watchPhotos: (spotId, cb) => onSnapshot(query(collection(db, "photos"), where("spotId", "==", spotId)), (snap) => cb(toList(snap)), () => cb([])),
+    addPhoto: (spotId, data) => addDoc(collection(db, "photos"), { spotId, data, auteur: user.displayName || user.email || "Anonyme", auteurUid: user.uid, creeLe: serverTimestamp() }),
+    removePhoto: (id) => deleteDoc(doc(db, "photos", id)),
     setAvis: (spotId, data) => setDoc(doc(db, "avis", `${spotId}_${user.uid}`), { ...data, spotId, auteurUid: user.uid, creeLe: serverTimestamp() }),
     removeAvis: (spotId) => deleteDoc(doc(db, "avis", `${spotId}_${user.uid}`)),
+    createInvitation: (code, expire) => setDoc(doc(db, "invitations", code), { creeLe: serverTimestamp(), expire: Timestamp.fromMillis(expire), creePar: user.uid }),
+    removeInvitation: (code) => deleteDoc(doc(db, "invitations", code)),
+    removeMembre: (uid) => deleteDoc(doc(db, "membres", uid)),
     logout: () => signOut(auth),
   };
 
   $("#btn-login").onclick = () =>
     signInWithPopup(auth, new GoogleAuthProvider()).catch((e) => ($("#login-error").textContent = "Connexion impossible : " + e.message));
 
-  onAuthStateChanged(auth, (u) => {
+  onAuthStateChanged(auth, async (u) => {
     user = u;
+    isAdmin = false;
     while (unsubs.length) unsubs.pop()();
     renderUser();
-    if (u) { $("#login").hidden = true; store.watch(onSpots, onAvis); }
-    else { spots = []; avis = []; render(); showLogin(); }
+    if (!u) { spots = []; avis = []; render(); showLogin(); return; }
+    if (inviteCode) {
+      // Rejoindre la bande avec le lien d'invitation (refusé si le lien est expiré ou supprimé, ou si on est déjà membre).
+      try {
+        await setDoc(doc(db, "membres", u.uid), {
+          nom: u.displayName || u.email, email: u.email, photo: u.photoURL || null, invite: inviteCode, rejointLe: serverTimestamp(),
+        });
+        toast("Bienvenue dans la bande 🎉");
+      } catch {}
+      oublierInvitation();
+    }
+    $("#login").hidden = true;
+    store.watch(onSpots, onAvis);
   });
 }
+if (inviteCode && !DEMO) $("#login-invite").hidden = false;
 
-function onSpots(list) { spots = list; render(); }
+let cadre = false;
+function onSpots(list) {
+  spots = list;
+  render();
+  // Au premier chargement, cadrer la carte sur les spots (au-dessus du panneau).
+  if (!cadre && spots.length && !position) {
+    cadre = true;
+    const b = L.latLngBounds(spots.map((s) => [s.lat, s.lng]));
+    const bas = innerWidth < 900 ? innerHeight * 0.46 : 40, gauche = innerWidth < 900 ? 30 : 440;
+    map.fitBounds(b, { paddingTopLeft: [gauche, 90], paddingBottomRight: [30, bas], maxZoom: 16 });
+  }
+}
 function onAvis(list) { avis = list; render(); }
 
 function showLogin(msg = "") {
@@ -117,19 +244,25 @@ function showLogin(msg = "") {
 }
 
 function renderUser() {
-  const box = $("#user");
-  box.innerHTML = "";
-  if (!user) return;
-  const name = document.createElement("span");
-  name.textContent = user.displayName || user.email || "";
-  box.append(name);
-  if (store?.logout) {
-    const b = document.createElement("button");
-    b.className = "secondary";
-    b.textContent = "Déconnexion";
-    b.onclick = () => store.logout();
-    box.append(b);
-  }
+  const b = $("#btn-me");
+  if (!user) { b.hidden = true; return; }
+  b.hidden = false;
+  const nom = user.displayName || user.email || "";
+  if (user.photoURL) { b.style.backgroundImage = `url("${user.photoURL.replace(/"/g, "")}")`; b.textContent = ""; }
+  else { b.style.backgroundImage = ""; b.textContent = initiales(nom); }
+  $("#me-name").textContent = nom;
+  $("#btn-logout").hidden = !store?.logout;
+  $("#btn-potes").hidden = !isAdmin;
+}
+$("#btn-me").onclick = (e) => { e.stopPropagation(); $("#me-menu").hidden = !$("#me-menu").hidden; };
+document.addEventListener("click", (e) => { if (!e.target.closest("#me-menu")) $("#me-menu").hidden = true; });
+$("#btn-logout").onclick = () => store.logout?.();
+
+let toastT;
+function toast(msg) {
+  const t = $("#toast");
+  t.textContent = msg; t.hidden = false;
+  clearTimeout(toastT); toastT = setTimeout(() => (t.hidden = true), 2600);
 }
 
 // ---------- Calculs ----------
@@ -137,137 +270,263 @@ function renderUser() {
 function enrichir(s) {
   const autres = avis.filter((a) => a.spotId === s.id && a.auteurUid !== s.auteurUid);
   const notes = [s.note, ...autres.map((a) => a.note)];
-  const moyenne = notes.reduce((x, y) => x + y, 0) / notes.length;
   return {
     ...s,
     categorie: catOf(s.categorie).id,
+    infos: (s.infos || []).filter(infoOf),
     avis: autres.sort((a, b) => (b.creeLe || 0) - (a.creeLe || 0)),
-    moyenne,
+    moyenne: notes.reduce((x, y) => x + y, 0) / notes.length,
     nbNotes: notes.length,
     dist: position ? distance(position, s) : null,
   };
 }
+function visibles(all) { return all.filter((s) => filtres.cats.has(s.categorie) && s.moyenne >= filtres.min); }
 
-function visibles(all) {
-  return all.filter((s) => filtres.cats.has(s.categorie) && s.moyenne >= filtres.min);
+// ---------- Panneau du bas ----------
+const sheet = $("#sheet");
+function setSheet(state) {
+  sheet.classList.remove("peek", "full", "min");
+  sheet.classList.add(state);
+  document.body.classList.toggle("sheet-full", state === "full");
 }
+(() => {
+  const grab = $("#grab");
+  let y0 = null, t0 = 0, moved = false, base = 0;
+  grab.addEventListener("pointerdown", (e) => {
+    y0 = e.clientY; t0 = Date.now(); moved = false;
+    base = sheet.getBoundingClientRect().top;
+    grab.setPointerCapture(e.pointerId);
+  });
+  grab.addEventListener("pointermove", (e) => {
+    if (y0 == null) return;
+    const dy = e.clientY - y0;
+    if (Math.abs(dy) > 4) moved = true;
+    if (!moved) return;
+    sheet.classList.add("dragging");
+    const top = Math.max(innerHeight - sheet.offsetHeight, base + dy);
+    sheet.style.transform = `translateY(${top - (innerHeight - sheet.offsetHeight)}px)`;
+  });
+  const end = (e) => {
+    if (y0 == null) return;
+    const dy = e.clientY - y0, v = dy / Math.max(1, Date.now() - t0);
+    sheet.classList.remove("dragging"); sheet.style.transform = "";
+    y0 = null;
+    const cur = sheet.classList.contains("full") ? "full" : sheet.classList.contains("min") ? "min" : "peek";
+    if (!moved) return setSheet(cur === "full" ? "peek" : "full");
+    if (dy < -40 || v < -0.5) setSheet(cur === "min" ? "peek" : "full");
+    else if (dy > 40 || v > 0.5) setSheet(cur === "full" ? "peek" : "min");
+    else setSheet(cur);
+  };
+  grab.addEventListener("pointerup", end);
+  grab.addEventListener("pointercancel", end);
+})();
+for (const v of ["#view-list", "#view-detail"]) $(v).addEventListener("scroll", (e) => { if (e.target.scrollTop > 30 && !sheet.classList.contains("full")) setSheet("full"); }, { passive: true });
+map.on("click", () => { if (selId) fermerDetail(); else if (!sheet.classList.contains("min")) setSheet("min"); });
+map.on("dragstart", () => { if (sheet.classList.contains("full")) setSheet("peek"); });
 
 // ---------- Affichage ----------
-function popupHtml(s) {
-  const mine = user && s.auteurUid === user.uid;
-  const monAvis = user && s.avis.find((a) => a.auteurUid === user.uid);
-  const cat = catOf(s.categorie);
-  return `<div class="popup">
-    <div class="cat">${cat.emoji} ${esc(cat.label)}</div>
-    <h3>${esc(s.nom)}</h3>
-    <div class="note">${etoiles(s.moyenne)} <b>${noteTxt(s.moyenne)}</b> <small>(${s.nbNotes} note${s.nbNotes > 1 ? "s" : ""})</small></div>
-    ${s.dist != null ? `<div class="meta">à ${distTxt(s.dist)} de toi</div>` : ""}
-    <div class="avis">
-      <p><b>${esc(s.auteur)}</b> <span class="note">${etoiles(s.note)}</span>${s.commentaire ? `<br>${esc(s.commentaire)}` : ""}</p>
-      ${s.avis.map((a) => `<p><b>${esc(a.auteur)}</b> <span class="note">${etoiles(a.note)}</span>${a.commentaire ? `<br>${esc(a.commentaire)}` : ""}</p>`).join("")}
-    </div>
-    <div class="meta">ajouté${s.creeLe ? " le " + date(s.creeLe) : ""}</div>
-    <div class="popup-actions">
-      ${mine ? `<button class="del" data-del="${esc(s.id)}">Supprimer</button>`
-             : `<button class="rate" data-avis="${esc(s.id)}">${monAvis ? "Modifier mon avis" : "Donner mon avis"}</button>`}
-      <a class="go" href="https://www.google.com/maps/dir/?api=1&travelmode=walking&destination=${s.lat},${s.lng}" target="_blank" rel="noopener">Y aller</a>
-    </div>
-  </div>`;
-}
-
-map.on("popupopen", (e) => {
-  openId = [...markers].find(([, m]) => m.getPopup() === e.popup)?.[0] ?? null;
-  const el = e.popup.getElement();
-  const del = el.querySelector("[data-del]");
-  if (del) del.onclick = async () => {
-    if (!confirm("Supprimer ce spot ?")) return;
-    map.closePopup();
-    await store.removeSpot(del.dataset.del);
-  };
-  const rate = el.querySelector("[data-avis]");
-  if (rate) rate.onclick = () => ouvrirAvis(rate.dataset.avis);
-});
-map.on("popupclose", () => (openId = null));
-
 function render() {
   const all = spots.map(enrichir);
   const vis = visibles(all);
 
-  // Carte
-  const reopen = openId;
+  // Marqueurs
   for (const m of markers.values()) m.remove();
   markers.clear();
   for (const s of vis) {
-    const m = L.marker([s.lat, s.lng], { icon: icons[s.categorie] }).addTo(map).bindPopup(popupHtml(s), { maxWidth: 280 });
+    const m = L.marker([s.lat, s.lng], { icon: mkIcon(s, s.id === selId), zIndexOffset: s.id === selId ? 1000 : 0 }).addTo(map);
+    m.on("click", (e) => { L.DomEvent.stopPropagation(e); ouvrirDetail(s.id); });
     markers.set(s.id, m);
   }
-  if (reopen && markers.has(reopen)) markers.get(reopen).openPopup();
 
   // Liste
   if (position) vis.sort((a, b) => a.dist - b.dist);
   else vis.sort((a, b) => b.moyenne - a.moyenne || (b.creeLe || 0) - (a.creeLe || 0));
+  $("#count").textContent = all.length ? `· ${vis.length}` : "";
+  $("#sort-label").textContent = vis.length > 1 ? (position ? "les plus proches" : "les mieux notés") : "";
 
   const list = $("#list");
-  list.innerHTML = "";
-  $("#count").textContent = all.length ? `(${vis.length}${vis.length !== all.length ? " sur " + all.length : ""})` : "";
-  if (!all.length) list.innerHTML = '<li class="empty">Aucun spot pour l\'instant. À toi de jouer !</li>';
-  else if (!vis.length) list.innerHTML = '<li class="empty">Aucun spot ne correspond aux filtres.</li>';
-
-  for (const s of vis) {
-    const cat = catOf(s.categorie);
-    const li = document.createElement("li");
-    li.innerHTML = `<div class="titre"><span>${cat.emoji} ${esc(s.nom)}</span><span class="note">${etoiles(s.moyenne)}</span></div>
-      ${s.commentaire ? `<p class="com">${esc(s.commentaire)}</p>` : ""}
-      <div class="meta">${s.dist != null ? `<b>${distTxt(s.dist)}</b> · ` : ""}${noteTxt(s.moyenne)}/5 · ${s.nbNotes} note${s.nbNotes > 1 ? "s" : ""} · par ${esc(s.auteur)}</div>`;
-    li.onclick = () => { map.setView([s.lat, s.lng], 17); markers.get(s.id)?.openPopup(); };
-    list.append(li);
-  }
+  if (!all.length) list.innerHTML = '<li class="empty"><div>🗺️</div>Aucun spot pour l\'instant.<br>Ajoute le premier !</li>';
+  else if (!vis.length) list.innerHTML = '<li class="empty"><div>🔍</div>Aucun spot avec ces filtres.</li>';
+  else list.innerHTML = vis.map((s) => `
+    <li class="card" data-id="${esc(s.id)}">
+      <div class="ico">${catOf(s.categorie).emoji}</div>
+      <div class="txt"><b>${esc(s.nom)}</b><div class="meta">${s.dist != null ? `${distTxt(s.dist)} · ` : ""}${esc(catOf(s.categorie).label)}${s.infos.length ? " · " + s.infos.map((i) => infoOf(i).emoji).join("") : ""} · ${esc(s.auteur)}</div></div>
+      <div class="score"><span class="pill ${niveau(s.moyenne)}">★ ${noteTxt(s.moyenne)}</span><small>${s.nbNotes} avis</small></div>
+    </li>`).join("");
+  list.querySelectorAll(".card").forEach((li) => (li.onclick = () => ouvrirDetail(li.dataset.id, true)));
 
   renderNearest(vis);
+  renderDuMois(all);
+  renderClassement(all);
+  if (selId) renderDetail();
+}
+
+// Spot du mois : le mieux noté parmi ceux ajoutés ou notés ce mois-ci (au moins 2 notes si possible).
+function renderDuMois(all) {
+  const box = $("#du-mois");
+  const now = new Date();
+  const debut = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+  const actifs = all.filter((s) => (s.creeLe || 0) >= debut || s.avis.some((a) => (a.creeLe || 0) >= debut));
+  const pool = actifs.filter((s) => s.nbNotes >= 2).length ? actifs.filter((s) => s.nbNotes >= 2) : actifs;
+  const top = pool.sort((a, b) => b.moyenne - a.moyenne || b.nbNotes - a.nbNotes)[0];
+  if (!top || all.length < 3) { box.innerHTML = ""; return; }
+  box.innerHTML = `<button class="mois" data-id="${esc(top.id)}">
+      <span class="trophee">🏆</span>
+      <span><small>Spot de ${MOIS[now.getMonth()]}</small><b>${esc(top.nom)}</b><span>${catOf(top.categorie).emoji} ${esc(catOf(top.categorie).label)} · ★ ${noteTxt(top.moyenne)} · ${top.nbNotes} avis</span></span>
+    </button>`;
+  box.querySelector("button").onclick = () => ouvrirDetail(top.id, true);
 }
 
 function renderNearest(vis) {
   const box = $("#nearest");
-  if (!position || !vis.length) { box.hidden = true; return; }
+  if (!position || !vis.length) { box.innerHTML = ""; return; }
   const proche = vis.reduce((a, b) => (b.dist < a.dist ? b : a));
   const coin = vis.filter((s) => s.dist <= 500).sort((a, b) => b.moyenne - a.moyenne)[0];
-  const ligne = (titre, s) => `<button data-go="${esc(s.id)}"><small>${titre}</small><span>${catOf(s.categorie).emoji} ${esc(s.nom)}</span><small>${distTxt(s.dist)} · ${noteTxt(s.moyenne)}/5</small></button>`;
-  box.innerHTML = ligne("Le plus proche", proche) + (coin && coin.id !== proche.id ? ligne("Le mieux noté à moins de 500 m", coin) : "");
-  box.hidden = false;
-  box.querySelectorAll("[data-go]").forEach((b) => (b.onclick = () => {
-    const s = vis.find((x) => x.id === b.dataset.go);
-    map.setView([s.lat, s.lng], 17);
-    markers.get(s.id)?.openPopup();
-  }));
+  const carte = (titre, s, alt) => `<button class="near${alt ? " alt" : ""}" data-id="${esc(s.id)}">
+      <span class="ico">${catOf(s.categorie).emoji}</span><small>${titre}</small><b>${esc(s.nom)}</b><span>${distTxt(s.dist)} · ★ ${noteTxt(s.moyenne)}</span>
+    </button>`;
+  box.innerHTML = carte("Le plus proche", proche) + (coin && coin.id !== proche.id ? carte("Le mieux noté à 500 m", coin, true) : "");
+  box.querySelectorAll(".near").forEach((b) => (b.onclick = () => ouvrirDetail(b.dataset.id, true)));
+}
+
+// ---------- Fiche d'un spot ----------
+function ouvrirDetail(id, centrer) {
+  selId = id;
+  $("#view-list").hidden = true;
+  $("#view-detail").hidden = false;
+  $("#view-detail").scrollTop = 0;
+  setSheet(innerWidth < 900 ? "peek" : "full");
+  render();
+  const s = spots.find((x) => x.id === id);
+  if (s) {
+    // Centrer le spot dans la partie visible de la carte (au-dessus du panneau).
+    const z = Math.max(map.getZoom(), centrer ? 17 : map.getZoom());
+    const decal = innerWidth < 900 ? innerHeight * 0.2 : 0;
+    const p = map.project([s.lat, s.lng], z).add([innerWidth >= 900 ? -210 : 0, decal]);
+    map.flyTo(map.unproject(p, z), z, { duration: 0.5 });
+  }
+}
+function fermerDetail() {
+  selId = null;
+  arreterPhotos();
+  finUrgence();
+  $("#view-detail").hidden = true;
+  $("#view-list").hidden = false;
+  render();
+}
+
+function renderDetail() {
+  const raw = spots.find((x) => x.id === selId);
+  if (!raw) return fermerDetail();
+  const s = enrichir(raw);
+  const cat = catOf(s.categorie);
+  const mine = user && s.auteurUid === user.uid;
+  const monAvis = user && s.avis.find((a) => a.auteurUid === user.uid);
+  const tous = [{ auteur: s.auteur, note: s.note, commentaire: s.commentaire, creeLe: s.creeLe, createur: true }, ...s.avis];
+  $("#view-detail").innerHTML = `
+    <div class="detail-top">
+      <button class="back" id="btn-back" aria-label="Retour"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg></button>
+      <span class="tag">${cat.emoji} ${esc(cat.label)}</span>
+    </div>
+    <div class="detail-hero">
+      <div class="ico">${cat.emoji}</div>
+      <div><h2>${esc(s.nom)}</h2><div class="meta">${s.dist != null ? `${distTxt(s.dist)} · ${marche(s.dist)}` : `Ajouté par ${esc(s.auteur)}`}</div></div>
+    </div>
+    ${urgenceId === s.id ? `<div class="urgence-banner">
+        <div>🚨 Spot le plus rapide : <b>${s.dist != null ? marche(s.dist) : "tout près"}</b></div>
+        ${urgenceDecompte > 0 ? `<div class="decompte">Itinéraire lancé dans <b>${urgenceDecompte}</b>…</div>
+          <div class="row"><button class="btn ghost" id="btn-urg-stop">Rester ici</button><button class="btn danger-fill" id="btn-urg-go">🧭 Y aller</button></div>` : ""}
+      </div>` : ""}
+    ${s.infos.length ? `<div class="tags">${s.infos.map((i) => { const x = infoOf(i); return `<span class="tag-info${x.alerte ? " alerte" : ""}">${x.emoji} ${esc(x.label)}</span>`; }).join("")}</div>` : ""}
+    <div class="big-score">
+      <b>${noteTxt(s.moyenne)}</b>
+      <div><div class="st">${etoiles(s.moyenne)}</div><small>${s.nbNotes} avis de potes</small></div>
+    </div>
+    <div class="detail-actions">
+      <a class="btn dark" href="${lienItineraire(s)}" target="_blank" rel="noopener" style="text-decoration:none">🧭 Y aller</a>
+      ${mine
+        ? `<button class="btn ghost danger" id="btn-del">Supprimer</button>`
+        : `<button class="btn primary" id="btn-rate">${monAvis ? "✏️ Mon avis" : "⭐ Noter"}</button>`}
+      ${!mine && isAdmin ? `<button class="btn link danger full" id="btn-del">Supprimer ce spot (admin)</button>` : ""}
+    </div>
+    <div class="photos">
+      <div class="photos-head"><h3>Photos</h3>
+        <label class="btn ghost petit">📷 Ajouter<input type="file" accept="image/*" id="photo-input" hidden></label></div>
+      <div class="galerie" id="galerie"><span class="vide">Chargement…</span></div>
+    </div>
+    <div class="avis-list">
+      <h3>Avis</h3>
+      ${tous.map((a) => `<div class="avis-item">
+          <div class="av">${esc(initiales(a.auteur))}</div>
+          <div><div class="who">${esc(a.auteur)}<span>${etoiles(a.note)}</span></div>
+          ${a.commentaire ? `<p>${esc(a.commentaire)}</p>` : ""}
+          <small>${a.createur ? "A ajouté ce spot" : "Avis"}${a.creeLe ? " · " + date(a.creeLe) : ""}</small></div>
+        </div>`).join("")}
+    </div>`;
+  $("#btn-back").onclick = fermerDetail;
+  suivrePhotos(s.id);
+  $("#photo-input").onchange = async (e) => {
+    const f = e.target.files[0]; e.target.value = "";
+    if (!f) return;
+    toast("Envoi de la photo…");
+    try { await store.addPhoto(s.id, await compresser(f)); toast("Photo ajoutée 📸"); }
+    catch (err) { toast("Photo impossible : " + err.message); }
+  };
+  $("#btn-urg-stop")?.addEventListener("click", stopDecompte);
+  $("#btn-urg-go")?.addEventListener("click", () => lancerItineraire(s));
+  $("#btn-rate")?.addEventListener("click", () => ouvrirAvis(s.id));
+  $("#btn-del")?.addEventListener("click", async () => {
+    if (!(await confirmer("Supprimer ce spot ?", "Ses avis disparaîtront aussi de la carte."))) return;
+    const id = s.id;
+    fermerDetail();
+    try { await store.removeSpot(id); toast("Spot supprimé"); }
+    catch (err) { toast("Suppression impossible : " + err.message); }
+  });
+}
+
+function confirmer(titre, sous, ok = "Supprimer") {
+  const d = $("#confirm-dialog");
+  $("#confirm-title").textContent = titre;
+  $("#confirm-sub").textContent = sous;
+  $("#confirm-ok").textContent = ok;
+  d.returnValue = "";
+  d.showModal();
+  return new Promise((res) => d.addEventListener("close", () => res(d.returnValue === "oui"), { once: true }));
 }
 
 // ---------- Filtres ----------
-const chips = $("#chips");
-chips.innerHTML = CATEGORIES.map((c) => `<button type="button" class="chip" data-cat="${c.id}">${c.emoji} ${esc(c.label)}</button>`).join("");
-const syncChips = () => chips.querySelectorAll(".chip").forEach((b) => b.classList.toggle("on", filtres.cats.has(b.dataset.cat)));
-chips.querySelectorAll(".chip").forEach((b) => (b.onclick = () => {
-  const c = b.dataset.cat;
-  // Premier clic quand tout est coché : n'afficher que cette catégorie.
-  if (filtres.cats.size === CATEGORIES.length) filtres.cats = new Set([c]);
-  else if (filtres.cats.has(c)) { filtres.cats.delete(c); if (!filtres.cats.size) filtres.cats = new Set(CATEGORIES.map((x) => x.id)); }
-  else filtres.cats.add(c);
-  syncChips(); savePrefs(); render();
-}));
-syncChips();
-$("#min-note").value = String(filtres.min);
-$("#min-note").onchange = (e) => { filtres.min = +e.target.value; savePrefs(); render(); };
+function renderChips() {
+  const c = $("#chips");
+  const tout = filtres.cats.size === CATEGORIES.length;
+  c.innerHTML =
+    `<button class="chip note${filtres.min ? " on" : ""}" data-note>★ ${filtres.min ? filtres.min + (filtres.min < 5 ? "+" : "") : "Toutes notes"}</button>` +
+    CATEGORIES.map((x) => `<button class="chip${!tout && filtres.cats.has(x.id) ? " on" : ""}" data-cat="${x.id}">${x.emoji} ${esc(x.label)}</button>`).join("");
+  c.querySelector("[data-note]").onclick = () => {
+    filtres.min = NOTES_MIN[(NOTES_MIN.indexOf(filtres.min) + 1) % NOTES_MIN.length];
+    savePrefs(); renderChips(); render();
+  };
+  c.querySelectorAll("[data-cat]").forEach((b) => (b.onclick = () => {
+    const id = b.dataset.cat;
+    if (filtres.cats.size === CATEGORIES.length) filtres.cats = new Set([id]);
+    else if (filtres.cats.has(id)) { filtres.cats.delete(id); if (!filtres.cats.size) filtres.cats = new Set(CATEGORIES.map((x) => x.id)); }
+    else filtres.cats.add(id);
+    savePrefs(); renderChips(); render();
+  }));
+}
+renderChips();
 
 // ---------- Géolocalisation ----------
 let watchId = null, centrer = false;
-$("#btn-locate").onclick = () => {
-  if (!("geolocation" in navigator)) return alert("La géolocalisation n'est pas disponible sur cet appareil.");
+const fabLoc = $("#btn-locate");
+fabLoc.onclick = () => {
+  if (!("geolocation" in navigator)) return toast("La localisation n'est pas disponible ici.");
+  if (position) { map.flyTo([position.lat, position.lng], 17, { duration: 0.5 }); return; }
   centrer = true;
-  if (position) { map.setView(position, 16); return; }
-  $("#btn-locate").textContent = "📍 Recherche…";
+  fabLoc.classList.add("loading");
   watchId ??= navigator.geolocation.watchPosition(onPosition, (err) => {
-    $("#btn-locate").textContent = "📍 Me localiser";
+    fabLoc.classList.remove("loading");
     navigator.geolocation.clearWatch(watchId); watchId = null;
-    alert(err.code === 1 ? "Autorise la localisation pour ce site dans ton navigateur." : "Position introuvable, réessaie dehors.");
+    toast(err.code === 1 ? "Autorise la localisation dans ton navigateur." : "Position introuvable, réessaie dehors.");
   }, { enableHighAccuracy: true, maximumAge: 15000, timeout: 20000 });
 };
 
@@ -276,45 +535,89 @@ function onPosition(p) {
   position = { lat: p.coords.latitude, lng: p.coords.longitude };
   const ll = [position.lat, position.lng];
   if (!meMarker) {
-    meCircle = L.circle(ll, { radius: p.coords.accuracy, color: "#1a73e8", weight: 1, fillOpacity: 0.1 }).addTo(map);
-    meMarker = L.circleMarker(ll, { radius: 8, color: "#fff", weight: 3, fillColor: "#1a73e8", fillOpacity: 1 }).addTo(map).bindTooltip("Toi");
+    meCircle = L.circle(ll, { radius: p.coords.accuracy, color: "#2f6bff", weight: 0, fillOpacity: 0.1, interactive: false }).addTo(map);
+    meMarker = L.marker(ll, { icon: L.divIcon({ className: "", html: '<div class="me-dot"></div>', iconSize: [18, 18] }), interactive: false, zIndexOffset: -100 }).addTo(map);
   } else { meMarker.setLatLng(ll); meCircle.setLatLng(ll).setRadius(p.coords.accuracy); }
-  $("#btn-locate").textContent = "📍 Me recentrer";
-  $("#btn-here").hidden = false;
-  if (first || centrer) { map.setView(ll, 16); centrer = false; }
-  // Ne pas reconstruire la carte à chaque petit mouvement si un popup est ouvert.
-  if (first || !openId) render();
+  fabLoc.classList.remove("loading");
+  fabLoc.classList.add("on");
+  if (first || centrer) { map.flyTo(ll, 16, { duration: 0.6 }); centrer = false; }
+  render();
 }
 
 // ---------- Ajout d'un spot ----------
-function makeStars(el, onChange) {
+function makeStars(el) {
   el.innerHTML = [1, 2, 3, 4, 5].map((v) => `<button type="button" data-v="${v}" aria-label="${v} étoile${v > 1 ? "s" : ""}">★</button>`).join("");
   let val = 3;
-  const set = (n) => { val = n; el.querySelectorAll("button").forEach((b) => b.classList.toggle("on", +b.dataset.v <= n)); onChange?.(n); };
+  const set = (n) => { val = n; el.querySelectorAll("button").forEach((b) => b.classList.toggle("on", +b.dataset.v <= n)); };
   el.querySelectorAll("button").forEach((b) => (b.onclick = () => set(+b.dataset.v)));
   set(3);
   return { get: () => val, set };
 }
 
 document.querySelectorAll("[data-close]").forEach((b) => (b.onclick = () => b.closest("dialog").close()));
+document.querySelectorAll(".sheet-dialog").forEach((d) => d.addEventListener("click", (e) => { if (e.target === d) d.close(); }));
 
 const spotDialog = $("#form-dialog");
 const spotForm = $("#spot-form");
 const spotStars = makeStars(document.querySelector('.stars[data-for="spot"]'));
-$("#cat-select").innerHTML = CATEGORIES.map((c) => `<option value="${c.id}">${c.emoji} ${esc(c.label)}</option>`).join("");
+let categorie = "autre";
+const catPick = $("#cat-pick");
+catPick.innerHTML = CATEGORIES.map((c) => `<button type="button" data-cat="${c.id}">${c.emoji} ${esc(c.label)}</button>`).join("");
+const setCat = (id) => { categorie = id; catPick.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.cat === id)); };
+catPick.querySelectorAll("button").forEach((b) => (b.onclick = () => setCat(b.dataset.cat)));
+const infosPick = $("#infos-pick");
+infosPick.innerHTML = INFOS.map((i) => `<button type="button" data-info="${i.id}">${i.emoji} ${esc(i.label)}</button>`).join("");
+const infosChoisies = new Set();
+infosPick.querySelectorAll("button").forEach((b) => (b.onclick = () => {
+  const id = b.dataset.info;
+  infosChoisies.has(id) ? infosChoisies.delete(id) : infosChoisies.add(id);
+  b.classList.toggle("on", infosChoisies.has(id));
+}));
+const resetInfos = () => { infosChoisies.clear(); infosPick.querySelectorAll("button").forEach((b) => b.classList.remove("on")); };
+let photoAjout = null;
+$("#spot-photo").onchange = async (e) => {
+  const f = e.target.files[0];
+  if (!f) return;
+  try {
+    photoAjout = await compresser(f);
+    $("#spot-photo-apercu").src = photoAjout;
+    $("#spot-photo-apercu").hidden = false;
+    $("#spot-photo-label").textContent = "📷 Changer la photo";
+  } catch (err) { toast(err.message); }
+};
+function resetPhotoAjout() {
+  photoAjout = null; $("#spot-photo").value = "";
+  $("#spot-photo-apercu").hidden = true; $("#spot-photo-label").textContent = "📷 Ajouter une photo";
+}
 let pending = null;
 
-function ouvrirAjout(latlng) {
+// Étape 1 : placer le spot avec le viseur au centre de la carte.
+$("#btn-add").onclick = () => {
   if (!user) return;
-  pending = latlng;
+  if (selId) fermerDetail();
+  document.body.classList.add("placing");
+  $("#crosshair").hidden = false;
+  $("#place-bar").hidden = false;
+  if (position) map.flyTo([position.lat, position.lng], 18, { duration: 0.5 });
+  else if (map.getZoom() < 16) map.setZoom(16);
+};
+function finPlacement() {
+  document.body.classList.remove("placing");
+  $("#crosshair").hidden = true;
+  $("#place-bar").hidden = true;
+}
+$("#btn-place-cancel").onclick = finPlacement;
+$("#btn-place-ok").onclick = () => {
+  pending = map.getCenter();
+  finPlacement();
   spotForm.reset();
   spotStars.set(3);
+  setCat("autre");
+  resetInfos();
+  resetPhotoAjout();
   spotDialog.showModal();
-  spotForm.nom.focus();
-}
-
-map.on("click", (e) => ouvrirAjout(e.latlng));
-$("#btn-here").onclick = () => position && ouvrirAjout(position);
+  setTimeout(() => spotForm.nom.focus(), 50);
+};
 
 spotForm.onsubmit = async (e) => {
   e.preventDefault();
@@ -322,7 +625,8 @@ spotForm.onsubmit = async (e) => {
   if (!pending || !nom) return;
   const spot = {
     nom,
-    categorie: spotForm.categorie.value,
+    categorie,
+    infos: INFOS.map((i) => i.id).filter((id) => infosChoisies.has(id)),
     note: spotStars.get(),
     commentaire: spotForm.commentaire.value.trim(),
     lat: pending.lat,
@@ -332,8 +636,13 @@ spotForm.onsubmit = async (e) => {
   };
   spotDialog.close();
   pending = null;
-  try { await store.addSpot(spot); }
-  catch (err) { alert("Impossible d'ajouter le spot : " + err.message); }
+  const photo = photoAjout;
+  try {
+    const id = await store.addSpot(spot);
+    if (photo) { try { await store.addPhoto(id, photo); } catch { toast("Spot ajouté, mais la photo n'est pas passée"); return; } }
+    toast("Spot ajouté 🎉");
+  }
+  catch (err) { toast("Impossible d'ajouter le spot : " + err.message); }
 };
 
 // ---------- Avis ----------
@@ -361,33 +670,235 @@ avisForm.onsubmit = async (e) => {
   const data = { note: avisStars.get(), commentaire: avisForm.commentaire.value.trim(), auteur: user.displayName || user.email || "Anonyme" };
   const id = avisSpot;
   avisDialog.close();
-  try { await store.setAvis(id, data); }
-  catch (err) { alert("Impossible d'enregistrer ton avis : " + err.message); }
+  try { await store.setAvis(id, data); toast("Avis enregistré"); }
+  catch (err) { toast("Impossible d'enregistrer ton avis : " + err.message); }
 };
 
 $("#btn-avis-del").onclick = async () => {
   const id = avisSpot;
   avisDialog.close();
-  try { await store.removeAvis(id); }
-  catch (err) { alert("Impossible de retirer ton avis : " + err.message); }
+  try { await store.removeAvis(id); toast("Avis retiré"); }
+  catch (err) { toast("Impossible de retirer ton avis : " + err.message); }
 };
+
+// ---------- Onglets ----------
+document.querySelectorAll(".tabs button").forEach((b) => (b.onclick = () => {
+  document.querySelectorAll(".tabs button").forEach((x) => x.classList.toggle("on", x === b));
+  $("#pane-spots").hidden = b.dataset.tab !== "spots";
+  $("#pane-classement").hidden = b.dataset.tab !== "classement";
+  if (b.dataset.tab === "classement") setSheet("full");
+}));
+
+// ---------- Classement et badges ----------
+const BADGES = [
+  { id: "premier", emoji: "🐣", label: "Premier jet", test: (p) => p.spots.length >= 1 },
+  { id: "explo", emoji: "🧭", label: "Explorateur (5 spots)", test: (p) => p.spots.length >= 5 },
+  { id: "carto", emoji: "🗺️", label: "Cartographe (15 spots)", test: (p) => p.spots.length >= 15 },
+  { id: "critique", emoji: "🗣️", label: "Critique (5 avis)", test: (p) => p.nbAvis >= 5 },
+  { id: "nuit", emoji: "🦉", label: "Noctambule", test: (p) => p.spots.some((s) => { const h = new Date(s.creeLe || 0).getHours(); return s.creeLe && (h >= 22 || h < 5); }) },
+  { id: "urgence", emoji: "🚑", label: "Urgentiste", test: (p) => p.spots.some((s) => s.categorie === "urgence") },
+  { id: "ruelles", emoji: "🐀", label: "Rat des ruelles", test: (p) => p.spots.filter((s) => s.categorie === "ruelle" || s.categorie === "impasse").length >= 3 },
+  { id: "gout", emoji: "👑", label: "Bon goût (un spot à 4,5+)", test: (p) => p.spots.some((s) => s.moyenne >= 4.5 && s.nbNotes >= 3) },
+];
+
+function renderClassement(all) {
+  const potes = new Map();
+  const get = (uid, nom) => {
+    if (!potes.has(uid)) potes.set(uid, { uid, nom, spots: [], nbAvis: 0 });
+    const p = potes.get(uid);
+    if (nom) p.nom = nom;
+    return p;
+  };
+  for (const s of all) get(s.auteurUid, s.auteur).spots.push(s);
+  for (const a of avis) if (spots.some((s) => s.id === a.spotId && s.auteurUid !== a.auteurUid)) get(a.auteurUid, a.auteur).nbAvis++;
+  const liste = [...potes.values()].map((p) => {
+    const badges = BADGES.filter((b) => b.test(p));
+    return { ...p, badges, points: p.spots.length * 10 + p.nbAvis * 3 + badges.length * 5 };
+  }).sort((a, b) => b.points - a.points);
+
+  const medaille = ["🥇", "🥈", "🥉"];
+  $("#pane-classement").innerHTML = !liste.length
+    ? '<div class="empty"><div>🏆</div>Personne au classement pour l\'instant.<br>Ajoute un spot pour ouvrir le bal !</div>'
+    : `<p class="bareme">10 pts par spot · 3 pts par avis · 5 pts par badge</p>
+      <ol class="classement">${liste.map((p, i) => `
+        <li class="${user && p.uid === user.uid ? "moi" : ""}">
+          <span class="rang">${medaille[i] || i + 1}</span>
+          <span class="av">${esc(initiales(p.nom))}</span>
+          <span class="qui"><b>${esc(p.nom)}${user && p.uid === user.uid ? " (toi)" : ""}</b>
+            <small>${p.spots.length} spot${p.spots.length > 1 ? "s" : ""} · ${p.nbAvis} avis</small>
+            <span class="badges">${p.badges.map((b) => `<span title="${esc(b.label)}">${b.emoji}</span>`).join("")}</span></span>
+          <span class="pts">${p.points}<small>pts</small></span>
+        </li>`).join("")}</ol>
+      <h3 class="badges-titre">Les badges</h3>
+      <ul class="badges-liste">${BADGES.map((b) => `<li><span>${b.emoji}</span>${esc(b.label)}</li>`).join("")}</ul>`;
+}
+
+// ---------- Photos ----------
+let photosSpot = null, photosUnsub = null, photos = [];
+function suivrePhotos(spotId) {
+  if (photosSpot !== spotId) {
+    photosUnsub?.(); photos = []; photosSpot = spotId;
+    photosUnsub = store.watchPhotos(spotId, (list) => { photos = list.sort((a, b) => (b.creeLe || 0) - (a.creeLe || 0)); renderGalerie(); });
+  }
+  renderGalerie();
+}
+function arreterPhotos() { photosUnsub?.(); photosUnsub = null; photosSpot = null; photos = []; }
+function renderGalerie() {
+  const g = document.getElementById("galerie");
+  if (!g) return;
+  g.innerHTML = photos.length
+    ? photos.map((p, i) => `<button class="vignette" data-i="${i}"><img src="${esc(p.data)}" alt="Photo de ${esc(p.auteur)}" loading="lazy"></button>`).join("")
+    : '<span class="vide">Pas encore de photo. Sois le premier !</span>';
+  g.querySelectorAll(".vignette").forEach((b) => (b.onclick = () => voirPhoto(+b.dataset.i)));
+}
+const visionneuse = $("#photo-dialog");
+let photoIdx = 0;
+function voirPhoto(i) {
+  photoIdx = (i + photos.length) % photos.length;
+  const p = photos[photoIdx];
+  $("#photo-grande").src = p.data;
+  $("#photo-legende").textContent = `${p.auteur}${p.creeLe ? " · " + date(p.creeLe) : ""}`;
+  $("#btn-photo-del").hidden = !(user && (p.auteurUid === user.uid || isAdmin));
+  $("#photo-prev").hidden = $("#photo-next").hidden = photos.length < 2;
+  if (!visionneuse.open) visionneuse.showModal();
+}
+$("#photo-prev").onclick = () => voirPhoto(photoIdx - 1);
+$("#photo-next").onclick = () => voirPhoto(photoIdx + 1);
+$("#photo-close").onclick = () => visionneuse.close();
+visionneuse.addEventListener("click", (e) => { if (e.target === visionneuse) visionneuse.close(); });
+$("#btn-photo-del").onclick = async () => {
+  const p = photos[photoIdx];
+  visionneuse.close();
+  if (!(await confirmer("Supprimer cette photo ?", "Elle disparaîtra pour tous les potes."))) return;
+  try { await store.removePhoto(p.id); toast("Photo supprimée"); } catch (err) { toast(err.message); }
+};
+
+// ---------- Mode urgence ----------
+let urgenceLigne = null;
+let urgenceDecompte = 0, urgenceTimer = null;
+function stopDecompte() {
+  clearInterval(urgenceTimer); urgenceTimer = null; urgenceDecompte = 0;
+  if (selId) renderDetail();
+}
+function lancerItineraire(s) {
+  stopDecompte();
+  // Même onglet : pas bloqué par le navigateur, et le téléphone propose d'ouvrir l'app de cartes.
+  location.href = lienItineraire(s);
+}
+function finUrgence() {
+  clearInterval(urgenceTimer); urgenceTimer = null; urgenceDecompte = 0;
+  urgenceId = null;
+  urgenceLigne?.remove(); urgenceLigne = null;
+}
+function attendrePosition() {
+  if (position) return Promise.resolve(position);
+  return new Promise((res, rej) => {
+    if (!("geolocation" in navigator)) return rej(new Error("indispo"));
+    navigator.geolocation.getCurrentPosition((p) => { onPosition(p); res(position); }, rej, { enableHighAccuracy: true, timeout: 15000, maximumAge: 30000 });
+    if (watchId == null) watchId = navigator.geolocation.watchPosition(onPosition, () => {}, { enableHighAccuracy: true, maximumAge: 15000 });
+  });
+}
+$("#btn-urgence").onclick = async () => {
+  const fab = $("#btn-urgence");
+  fab.classList.add("loading");
+  let pos;
+  try { pos = await attendrePosition(); }
+  catch { fab.classList.remove("loading"); return toast("Active la localisation pour le mode urgence."); }
+  fab.classList.remove("loading");
+  // Tous les spots, sans filtres. Score = note moyenne, pénalisée par la distance (1 étoile par 200 m).
+  const cands = spots.map(enrichir).filter((s) => s.dist <= 1500);
+  if (!cands.length) return toast("Aucun spot à moins de 1,5 km. Courage !");
+  const best = cands.reduce((a, b) => (b.moyenne - b.dist / 200 > a.moyenne - a.dist / 200 ? b : a));
+  ouvrirDetail(best.id);
+  urgenceId = best.id;
+  urgenceLigne?.remove();
+  urgenceLigne = L.polyline([[pos.lat, pos.lng], [best.lat, best.lng]], { color: "#e5484d", weight: 5, dashArray: "2 10", lineCap: "round", interactive: false }).addTo(map);
+  // Compte à rebours de 3 secondes puis lancement de l'itinéraire à pied.
+  urgenceDecompte = 3;
+  renderDetail();
+  clearInterval(urgenceTimer);
+  urgenceTimer = setInterval(() => {
+    urgenceDecompte--;
+    if (urgenceDecompte <= 0) { lancerItineraire(best); return; }
+    renderDetail();
+  }, 1000);
+  const b = L.latLngBounds([[pos.lat, pos.lng], [best.lat, best.lng]]);
+  map.flyToBounds(b, { paddingTopLeft: [40, 100], paddingBottomRight: [40, innerWidth < 900 ? innerHeight * 0.48 : 40], maxZoom: 18, duration: 0.6 });
+};
+
+// ---------- Potes et invitations (admin) ----------
+const potesDialog = $("#potes-dialog");
+$("#btn-potes").onclick = () => { $("#me-menu").hidden = true; $("#new-invite").hidden = true; renderPotes(); potesDialog.showModal(); };
+const lienInvitation = (code) => `${location.origin}${location.pathname}?invite=${encodeURIComponent(code)}`;
+function nouveauCode() {
+  const abc = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
+  const r = crypto.getRandomValues(new Uint8Array(24));
+  return [...r].map((x) => abc[x % abc.length]).join("");
+}
+$("#btn-new-invite").onclick = async () => {
+  const code = nouveauCode();
+  try { await store.createInvitation(code, Date.now() + 7 * 864e5); }
+  catch (err) { return toast("Impossible de créer le lien : " + err.message); }
+  $("#invite-link").value = lienInvitation(code);
+  $("#new-invite").hidden = false;
+};
+$("#btn-copy-invite").onclick = async () => {
+  try { await navigator.clipboard.writeText($("#invite-link").value); toast("Lien copié 👍"); }
+  catch { $("#invite-link").select(); toast("Sélectionné, copie-le à la main"); }
+};
+$("#btn-share-invite").onclick = async () => {
+  const url = $("#invite-link").value;
+  if (navigator.share) { try { await navigator.share({ title: "Spots à pisse", text: "Rejoins la carte des spots 💧", url }); } catch {} }
+  else $("#btn-copy-invite").click();
+};
+
+function renderPotes() {
+  const box = document.getElementById("potes-list");
+  if (!box) return;
+  const actives = invitations.filter((i) => (i.expire || 0) > Date.now()).sort((a, b) => (b.creeLe || 0) - (a.creeLe || 0));
+  const jour = (ms) => new Date(ms).toLocaleDateString("fr-FR", { day: "numeric", month: "short" });
+  box.innerHTML = `
+    <h3>Dans la bande · ${membres.length + 1}</h3>
+    <div class="pote"><span class="av">👑</span><span><b>Toi (admin)</b></span></div>
+    ${membres.map((m) => `<div class="pote"><span class="av">${esc(initiales(m.nom))}</span>
+        <span><b>${esc(m.nom)}</b><small>${esc(m.email || "")}${m.rejointLe ? " · depuis le " + jour(m.rejointLe) : ""}</small></span>
+        <button class="btn link danger" data-retirer="${esc(m.id)}">Retirer</button></div>`).join("")}
+    ${actives.length ? `<h3>Liens actifs · ${actives.length}</h3>` + actives.map((i) => `<div class="pote"><span class="av">🎟️</span>
+        <span><b>…${esc(i.id.slice(-6))}</b><small>expire le ${jour(i.expire)}</small></span>
+        <button class="btn link danger" data-annuler="${esc(i.id)}">Annuler</button></div>`).join("") : ""}`;
+  box.querySelectorAll("[data-retirer]").forEach((b) => (b.onclick = async () => {
+    if (!(await confirmer("Retirer ce pote ?", "Il ne verra plus la carte. Ses spots restent.", "Retirer"))) return;
+    try { await store.removeMembre(b.dataset.retirer); toast("Pote retiré"); } catch (err) { toast(err.message); }
+  }));
+  box.querySelectorAll("[data-annuler]").forEach((b) => (b.onclick = async () => {
+    try { await store.removeInvitation(b.dataset.annuler); toast("Lien annulé"); } catch (err) { toast(err.message); }
+  }));
+}
 
 // ---------- App installable ----------
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
 
 let installEvt = null;
 const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone;
+const banner = $("#install");
 window.addEventListener("beforeinstallprompt", (e) => {
   e.preventDefault();
   installEvt = e;
-  $("#install").hidden = false;
+  banner.innerHTML = '<span>📲 Installe l\'app sur ton écran d\'accueil</span><button class="btn dark" id="btn-install">Installer</button>';
+  banner.hidden = false;
+  $("#btn-install-menu").hidden = false;
+  $("#btn-install").onclick = installer;
 });
-$("#btn-install").onclick = async () => {
-  if (installEvt) { installEvt.prompt(); await installEvt.userChoice; installEvt = null; $("#install").hidden = true; }
-};
-if (!standalone && /iphone|ipad|ipod/i.test(navigator.userAgent)) {
-  $("#install").hidden = false;
-  $("#install").innerHTML = "<span>Pour installer l'app : bouton Partager ⬆️ puis « Sur l'écran d'accueil ».</span>";
+async function installer() {
+  if (!installEvt) return;
+  installEvt.prompt(); await installEvt.userChoice; installEvt = null;
+  banner.hidden = true; $("#btn-install-menu").hidden = true;
+}
+$("#btn-install-menu").onclick = installer;
+if (!standalone && /iphone|ipad|ipod/i.test(navigator.userAgent) && !localStorage.getItem("ios-tip")) {
+  banner.innerHTML = '<span>📲 Pour installer l\'app : bouton Partager, puis « Sur l\'écran d\'accueil »</span><button class="btn ghost" id="btn-tip">OK</button>';
+  banner.hidden = false;
+  $("#btn-tip").onclick = () => { banner.hidden = true; try { localStorage.setItem("ios-tip", "1"); } catch {} };
 }
 
 render();
