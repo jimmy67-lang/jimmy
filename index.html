@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Spots à pisse · Strasbourg</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>💧</text></svg>">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>💧 Spots à pisse <span>Strasbourg</span></h1>
+    <div id="user"></div>
+  </header>
+
+  <main>
+    <div id="map"></div>
+    <aside id="panel">
+      <div id="hint">Touche la carte pour ajouter un spot.</div>
+      <h2>Les spots <small id="count"></small></h2>
+      <ul id="list"></ul>
+    </aside>
+  </main>
+
+  <div id="login" class="overlay" hidden>
+    <div class="box">
+      <h2>💧 Spots à pisse</h2>
+      <p>La carte privée des meilleurs spots de Strasbourg.</p>
+      <button id="btn-login">Se connecter avec Google</button>
+      <p id="login-error" class="error"></p>
+    </div>
+  </div>
+
+  <dialog id="form-dialog">
+    <form id="spot-form" method="dialog">
+      <h2>Nouveau spot</h2>
+      <label>Nom
+        <input name="nom" required maxlength="80" placeholder="Ex : Derrière la cathédrale">
+      </label>
+      <label>Note
+        <div class="stars" id="stars">
+          <button type="button" data-v="1">★</button><button type="button" data-v="2">★</button><button type="button" data-v="3">★</button><button type="button" data-v="4">★</button><button type="button" data-v="5">★</button>
+        </div>
+      </label>
+      <label>Commentaire
+        <textarea name="commentaire" maxlength="500" rows="3" placeholder="Discret ? Éclairé ? Odeur ?"></textarea>
+      </label>
+      <div class="actions">
+        <button type="button" id="btn-cancel" class="secondary">Annuler</button>
+        <button type="submit">Ajouter</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
