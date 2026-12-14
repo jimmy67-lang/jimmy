@@ -28,7 +28,7 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
   <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css">
-  <link rel="stylesheet" href="style.css?v=21">
+  <link rel="stylesheet" href="style.css?v=22">
 </head>
 <body>
   <div id="map"></div>
@@ -108,6 +108,14 @@
     <button data-tab="classement"><span>🔔</span>Activité<b id="tab-badge" class="tab-badge" hidden></b></button>
     <button data-tab="moi"><span id="tab-moi-ico">👤</span>Moi</button>
   </nav>
+
+  <div id="guide-install" class="guide-install" hidden>
+    <button class="guide-x" id="guide-x" aria-label="Plus tard">✕</button>
+    <b id="guide-titre">📲 Installe l'app en 3 touches</b>
+    <ol id="guide-etapes"></ol>
+    <button id="guide-go" class="btn primary" hidden>Installer</button>
+    <div class="guide-fleche" id="guide-fleche">⬇</div>
+  </div>
 
   <div id="toast" hidden></div>
 
@@ -274,6 +282,6 @@
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
-  <script type="module" src="app.js?v=21"></script>
+  <script type="module" src="app.js?v=22"></script>
 </body>
 </html>

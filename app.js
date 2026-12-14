@@ -306,6 +306,7 @@ if (DEMO) {
           nom: u.displayName || u.email, email: u.email, photo: null, invite: inviteCode, rejointLe: serverTimestamp(),
         });
         toast("Bienvenue dans la bande 🎉");
+        setTimeout(() => guideInstall(true), 1500);
       } catch {}
       oublierInvitation();
     }
@@ -1487,11 +1488,35 @@ async function installer() {
   aideInstall();
 }
 $("#btn-install-menu").onclick = installer;
-if (!standalone && ios && !localStorage.getItem("ios-tip")) {
-  banner.innerHTML = '<span>📲 Installe l\'app sur ton écran d\'accueil</span><button class="btn dark" id="btn-install">Comment ?</button><button class="btn ghost" id="btn-tip">✕</button>';
-  banner.hidden = false;
-  $("#btn-install").onclick = aideInstall;
-  $("#btn-tip").onclick = () => { banner.hidden = true; try { localStorage.setItem("ios-tip", "1"); } catch {} };
+
+// Guide d'installation : sur iPhone (Safari), une carte en bas avec une flèche vers la barre de Safari ;
+// sur Android, un bouton qui installe en un clic. Revient au bout de 3 jours si on a cliqué « Plus tard ».
+const guide = $("#guide-install");
+function guideInstall(apresInvitation) {
+  if (standalone || DEMO && !new URLSearchParams(location.search).has("guide")) return;
+  const plusTard = Number(localStorage.getItem("guide-plus-tard")) || 0;
+  if (!apresInvitation && Date.now() - plusTard < 3 * 86400e3) return;
+  // Avec un lien d'invitation, on rejoint d'abord la bande (dans le navigateur), puis on installe.
+  if (!apresInvitation && inviteCode && !DEMO) return;
+  const safari = ios && !/crios|fxios|edgios/i.test(ua);
+  if (!ios && !installEvt) return;
+  // Pas par-dessus l'écran de connexion : on attend que le pote soit connecté.
+  if (!$("#login").hidden) { setTimeout(() => guideInstall(apresInvitation), 3000); return; }
+  $("#guide-titre").textContent = apresInvitation ? "📲 Dernière étape : installe l'app" : "📲 Installe l'app en 3 touches";
+  const fin = apresInvitation ? ["Ouvre l'app depuis ton écran d'accueil et reconnecte-toi une fois."] : [];
+  $("#guide-etapes").innerHTML = (ios ? [
+    safari ? "Touche <b>⋯</b> ou <b>Partager</b> <span class=\"ico-partage\">⬆︎</span> dans la barre de Safari, en bas." : "Touche <b>Partager</b> <span class=\"ico-partage\">⬆︎</span> à côté de l'adresse.",
+    "Choisis <b>« Sur l'écran d'accueil »</b> (fais défiler si besoin).",
+    "Touche <b>« Ajouter »</b>. C'est tout !",
+  ] : ["Touche le bouton ci-dessous, puis « Installer »."]).concat(fin).map((e) => `<li>${e}</li>`).join("");
+  $("#guide-go").style.display = ios ? "none" : "";
+  $("#guide-fleche").style.display = safari ? "" : "none";
+  guide.hidden = false;
 }
+$("#guide-x").onclick = () => { guide.hidden = true; try { localStorage.setItem("guide-plus-tard", String(Date.now())); } catch {} };
+$("#guide-go").onclick = () => { guide.hidden = true; installer(); };
+window.addEventListener("appinstalled", () => (guide.hidden = true));
+window.addEventListener("beforeinstallprompt", () => setTimeout(() => guideInstall(false), 1200));
+if (ios) setTimeout(() => guideInstall(false), 1500);
 
 render();
