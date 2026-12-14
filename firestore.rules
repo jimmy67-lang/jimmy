@@ -3,13 +3,13 @@ service cloud.firestore {
   match /databases/{database}/documents {
 
     // ---------- Qui a accès ----------
-    // L'admin (toi) : seule adresse à écrire ici. Les potes rejoignent avec un lien d'invitation.
+    // L'admin (toi) : remplace l'exemple par ton adresse Gmail dans la console Firebase (pas ici, ce fichier est public). Les potes rejoignent avec un lien d'invitation.
     function connecte() {
       return request.auth != null && request.auth.token.email_verified == true;
     }
     function estAdmin() {
       return connecte() && request.auth.token.email.lower() in [
-        "jimmy.coelsch@gmail.com"
+        "ton.adresse@gmail.com"
       ];
     }
     function estMembre() {
