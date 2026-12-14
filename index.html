@@ -28,7 +28,7 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
   <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css">
-  <link rel="stylesheet" href="style.css?v=19">
+  <link rel="stylesheet" href="style.css?v=20">
 </head>
 <body>
   <div id="map"></div>
@@ -73,8 +73,17 @@
         <ul id="list"></ul>
       </div>
       <div id="pane-classement" hidden>
-        <div id="du-mois"></div>
-        <div id="classement-list"></div>
+        <div class="seg" role="tablist">
+          <button id="seg-fil" class="on" role="tab">🔔 Activité</button>
+          <button id="seg-classement" role="tab">🏆 Classement</button>
+        </div>
+        <div id="fil-box">
+          <ul id="fil" class="fil"></ul>
+        </div>
+        <div id="classement-box" hidden>
+          <div id="du-mois"></div>
+          <div id="classement-list"></div>
+        </div>
       </div>
       <div id="pane-moi" hidden>
         <div class="moi-head"><div id="btn-me" class="avatar"></div><div><div id="me-name"></div><small>Ton pseudo, visible par les potes</small></div></div>
@@ -95,7 +104,7 @@
     <button data-tab="carte" class="on"><span>🗺️</span>Carte</button>
     <button data-tab="spots"><span>📍</span>Spots</button>
     <button id="btn-urgence" class="tab-urgence" aria-label="Mode urgence"><span>🚨</span>Urgence</button>
-    <button data-tab="classement"><span>🏆</span>Classement</button>
+    <button data-tab="classement"><span>🔔</span>Activité<b id="tab-badge" class="tab-badge" hidden></b></button>
     <button data-tab="moi"><span id="tab-moi-ico">👤</span>Moi</button>
   </nav>
 
@@ -264,6 +273,6 @@
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
-  <script type="module" src="app.js?v=19"></script>
+  <script type="module" src="app.js?v=20"></script>
 </body>
 </html>
