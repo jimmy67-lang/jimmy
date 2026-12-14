@@ -826,15 +826,22 @@ $("#btn-photo-del").onclick = async () => {
 };
 
 // ---------- Mode nuit ----------
-// Auto : sombre de 20 h à 7 h (heure du téléphone). Sinon clair ou sombre au choix.
-const THEMES = { auto: "🌗 Thème : auto (nuit à 20 h)", clair: "☀️ Thème : clair", sombre: "🌙 Thème : sombre" };
+// Auto : sombre de 17 h à 7 h à l'heure d'hiver, de 20 h à 7 h à l'heure d'été
+// (on suit le changement d'heure du téléphone). Sinon clair ou sombre au choix.
+function heureEte(d = new Date()) {
+  const an = d.getFullYear();
+  const hiver = Math.max(new Date(an, 0, 1).getTimezoneOffset(), new Date(an, 6, 1).getTimezoneOffset());
+  return d.getTimezoneOffset() < hiver;
+}
+function debutNuit() { return heureEte() ? 20 : 17; }
+const THEMES = { auto: () => `🌗 Thème : auto (nuit à ${debutNuit()} h)`, clair: "☀️ Thème : clair", sombre: "🌙 Thème : sombre" };
 function appliquerTheme() {
   const t = prefs.theme || "auto";
   const h = new Date().getHours();
-  const sombre = t === "sombre" || (t === "auto" && (h >= 20 || h < 7));
+  const sombre = t === "sombre" || (t === "auto" && (h >= debutNuit() || h < 7));
   document.documentElement.dataset.theme = sombre ? "sombre" : "clair";
   document.querySelector('meta[name="theme-color"]').content = sombre ? "#14161f" : "#ffd400";
-  $("#btn-theme").textContent = THEMES[t];
+  $("#btn-theme").textContent = typeof THEMES[t] === "function" ? THEMES[t]() : THEMES[t];
 }
 $("#btn-theme").onclick = (e) => {
   e.stopPropagation();
