@@ -36,6 +36,14 @@ const initiales = (n) => String(n || "?").trim().split(/\s+/).slice(0, 2).map((w
 const couleur = (n) => (n >= 4 ? "#ffd400" : n >= 2.5 ? "#ff9f1c" : "#e5484d");
 const niveau = (n) => (n >= 4 ? "" : n >= 2.5 ? "mid" : "low");
 
+// Lien d'itinéraire à pied : Plans sur iPhone, Google Maps (navigation directe) ailleurs.
+const IOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
+function lienItineraire(s) {
+  return IOS
+    ? `https://maps.apple.com/?daddr=${s.lat},${s.lng}&dirflg=w`
+    : `https://www.google.com/maps/dir/?api=1&destination=${s.lat},${s.lng}&travelmode=walking&dir_action=navigate`;
+}
+
 function distance(a, b) {
   const R = 6371000, rad = Math.PI / 180;
   const dLat = (b.lat - a.lat) * rad, dLng = (b.lng - a.lng) * rad;
@@ -378,14 +386,18 @@ function renderDetail() {
       <div class="ico">${cat.emoji}</div>
       <div><h2>${esc(s.nom)}</h2><div class="meta">${s.dist != null ? `${distTxt(s.dist)} · ${marche(s.dist)}` : `Ajouté par ${esc(s.auteur)}`}</div></div>
     </div>
-    ${urgenceId === s.id ? `<div class="urgence-banner">🚨 Spot le plus rapide pour toi : <b>${s.dist != null ? marche(s.dist) : "tout près"}</b></div>` : ""}
+    ${urgenceId === s.id ? `<div class="urgence-banner">
+        <div>🚨 Spot le plus rapide : <b>${s.dist != null ? marche(s.dist) : "tout près"}</b></div>
+        ${urgenceDecompte > 0 ? `<div class="decompte">Itinéraire lancé dans <b>${urgenceDecompte}</b>…</div>
+          <div class="row"><button class="btn ghost" id="btn-urg-stop">Rester ici</button><button class="btn danger-fill" id="btn-urg-go">🧭 Y aller</button></div>` : ""}
+      </div>` : ""}
     ${s.infos.length ? `<div class="tags">${s.infos.map((i) => { const x = infoOf(i); return `<span class="tag-info${x.alerte ? " alerte" : ""}">${x.emoji} ${esc(x.label)}</span>`; }).join("")}</div>` : ""}
     <div class="big-score">
       <b>${noteTxt(s.moyenne)}</b>
       <div><div class="st">${etoiles(s.moyenne)}</div><small>${s.nbNotes} avis de potes</small></div>
     </div>
     <div class="detail-actions">
-      <a class="btn dark" href="https://www.google.com/maps/dir/?api=1&travelmode=walking&destination=${s.lat},${s.lng}" target="_blank" rel="noopener" style="text-decoration:none">🧭 Y aller</a>
+      <a class="btn dark" href="${lienItineraire(s)}" target="_blank" rel="noopener" style="text-decoration:none">🧭 Y aller</a>
       ${mine
         ? `<button class="btn ghost danger" id="btn-del">Supprimer</button>`
         : `<button class="btn primary" id="btn-rate">${monAvis ? "✏️ Mon avis" : "⭐ Noter"}</button>`}
@@ -401,6 +413,8 @@ function renderDetail() {
         </div>`).join("")}
     </div>`;
   $("#btn-back").onclick = fermerDetail;
+  $("#btn-urg-stop")?.addEventListener("click", stopDecompte);
+  $("#btn-urg-go")?.addEventListener("click", () => lancerItineraire(s));
   $("#btn-rate")?.addEventListener("click", () => ouvrirAvis(s.id));
   $("#btn-del")?.addEventListener("click", async () => {
     if (!(await confirmer("Supprimer ce spot ?", "Ses avis disparaîtront aussi de la carte."))) return;
@@ -641,7 +655,18 @@ function renderClassement(all) {
 
 // ---------- Mode urgence ----------
 let urgenceLigne = null;
+let urgenceDecompte = 0, urgenceTimer = null;
+function stopDecompte() {
+  clearInterval(urgenceTimer); urgenceTimer = null; urgenceDecompte = 0;
+  if (selId) renderDetail();
+}
+function lancerItineraire(s) {
+  stopDecompte();
+  // Même onglet : pas bloqué par le navigateur, et le téléphone propose d'ouvrir l'app de cartes.
+  location.href = lienItineraire(s);
+}
 function finUrgence() {
+  clearInterval(urgenceTimer); urgenceTimer = null; urgenceDecompte = 0;
   urgenceId = null;
   urgenceLigne?.remove(); urgenceLigne = null;
 }
@@ -668,7 +693,15 @@ $("#btn-urgence").onclick = async () => {
   urgenceId = best.id;
   urgenceLigne?.remove();
   urgenceLigne = L.polyline([[pos.lat, pos.lng], [best.lat, best.lng]], { color: "#e5484d", weight: 5, dashArray: "2 10", lineCap: "round", interactive: false }).addTo(map);
+  // Compte à rebours de 3 secondes puis lancement de l'itinéraire à pied.
+  urgenceDecompte = 3;
   renderDetail();
+  clearInterval(urgenceTimer);
+  urgenceTimer = setInterval(() => {
+    urgenceDecompte--;
+    if (urgenceDecompte <= 0) { lancerItineraire(best); return; }
+    renderDetail();
+  }, 1000);
   const b = L.latLngBounds([[pos.lat, pos.lng], [best.lat, best.lng]]);
   map.flyToBounds(b, { paddingTopLeft: [40, 100], paddingBottomRight: [40, innerWidth < 900 ? innerHeight * 0.48 : 40], maxZoom: 18, duration: 0.6 });
 };

@@ -331,3 +331,7 @@ body.placing #sheet { transform: translateY(105%); }
 .pote b { display: block; }
 .pote small { display: block; color: var(--gris); font-size: 12.5px; overflow-wrap: anywhere; }
 .pote .btn { min-height: 36px; font-size: 13px; }
+.urgence-banner .decompte { margin: 8px 0 10px; font-size: 15px; }
+.urgence-banner .decompte b { font-size: 20px; }
+.urgence-banner .btn { min-height: 44px; font-size: 14px; }
+.urgence-banner .btn.ghost { background: #fff; }
