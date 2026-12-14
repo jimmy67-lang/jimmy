@@ -71,6 +71,31 @@ service cloud.firestore {
       allow delete: if estUnPote() && (resource.data.auteurUid == request.auth.uid || estAdmin());
     }
 
+    // Un like par pote et par spot : id "<idDuSpot>_<uidDuPote>".
+    match /likes/{likeId} {
+      allow read: if estUnPote();
+      allow create: if estUnPote()
+        && request.resource.data.keys().hasOnly(["spotId", "auteurUid", "creeLe"])
+        && request.resource.data.spotId is string
+        && likeId == request.resource.data.spotId + "_" + request.auth.uid
+        && request.resource.data.auteurUid == request.auth.uid;
+      allow delete: if estUnPote() && resource.data.auteurUid == request.auth.uid;
+    }
+
+    // Un signalement par pote et par spot (modifiable). L'admin peut les retirer quand c'est réglé.
+    match /signalements/{sigId} {
+      allow read: if estUnPote();
+      allow create, update: if estUnPote()
+        && request.resource.data.keys().hasOnly(["spotId", "motif", "commentaire", "auteur", "auteurUid", "creeLe"])
+        && request.resource.data.spotId is string
+        && sigId == request.resource.data.spotId + "_" + request.auth.uid
+        && request.resource.data.motif in ["ferme", "travaux", "grille", "sale", "disparu"]
+        && texte(request.resource.data.commentaire, 200)
+        && texte(request.resource.data.auteur, 100)
+        && request.resource.data.auteurUid == request.auth.uid;
+      allow delete: if estUnPote() && (resource.data.auteurUid == request.auth.uid || estAdmin());
+    }
+
     // ---------- Invitations ----------
     // Seul l'admin crée, voit et annule les liens. Code long et aléatoire, valable 30 jours maximum.
     match /invitations/{code} {
