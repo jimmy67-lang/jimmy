@@ -83,6 +83,13 @@ function distance(a, b) {
 
 // ---------- État ----------
 let user = null;
+// Pseudos : uid -> pseudo. On n'affiche jamais le vrai nom Google aux autres.
+let profils = new Map();
+let profilsCharges = false;
+const monPseudo = () => (user && profils.get(user.uid)) || null;
+const nomDe = (uid, stocke) => profils.get(uid) || (DEMO ? stocke : null) || "Un pote";
+const PSEUDO_RE = /^[A-Za-zÀ-ÖØ-öø-ÿ0-9_.\- ]{3,20}$/;
+const clePseudo = (p) => p.trim().toLowerCase();
 let spots = [];
 let avis = [];
 let likes = [];
@@ -146,7 +153,7 @@ if (DEMO) {
       return () => photoCbs.delete(f);
     },
     async addPhoto(spotId, data) {
-      write("photos-demo", [...read("photos-demo"), { id: crypto.randomUUID(), spotId, data, auteur: user.displayName, auteurUid: user.uid, creeLe: Date.now() }]);
+      write("photos-demo", [...read("photos-demo"), { id: crypto.randomUUID(), spotId, data, auteur: monPseudo() || "Anonyme", auteurUid: user.uid, creeLe: Date.now() }]);
       photoCbs.forEach((cb) => cb());
     },
     async removePhoto(id) { write("photos-demo", read("photos-demo").filter((x) => x.id !== id)); photoCbs.forEach((cb) => cb()); },
@@ -169,14 +176,27 @@ if (DEMO) {
     async createInvitation(code, expire) { write("invit-demo", [...read("invit-demo"), { id: code, expire, creeLe: Date.now() }]); emit(); },
     async removeInvitation(code) { write("invit-demo", read("invit-demo").filter((x) => x.id !== code)); emit(); },
     async removeMembre(uid) { write("membres-demo", read("membres-demo").filter((x) => x.id !== uid)); emit(); },
+    watchProfils(cb) {
+      const f = () => cb(read("profils-demo"));
+      f(); return () => {};
+    },
+    async setPseudo(pseudo) {
+      const cle = clePseudo(pseudo);
+      const tous = read("profils-demo");
+      if (tous.some((x) => x.cle === cle && x.id !== user.uid)) throw Object.assign(new Error("pris"), { code: "pris" });
+      write("profils-demo", [...tous.filter((x) => x.id !== user.uid), { id: user.uid, pseudo: pseudo.trim(), cle }]);
+      for (const k of ["spots-demo", "avis-demo", "signal-demo", "photos-demo"])
+        write(k, read(k).map((x) => (x.auteurUid === user.uid ? { ...x, auteur: pseudo.trim() } : x)));
+      onProfils(read("profils-demo")); emit();
+    },
   };
   oublierInvitation();
   // Attendre que tout le script soit chargé avant le premier affichage.
-  setTimeout(() => { renderUser(); store.watch(onSpots, onAvis); });
+  setTimeout(() => { renderUser(); store.watchProfils(onProfils); store.watch(onSpots, onAvis); });
 } else {
   const { initializeApp } = await import(`${SDK}/firebase-app.js`);
   const { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged } = await import(`${SDK}/firebase-auth.js`);
-  const { getFirestore, collection, addDoc, deleteDoc, setDoc, doc, onSnapshot, serverTimestamp, Timestamp, query, where, getDocs } = await import(`${SDK}/firebase-firestore.js`);
+  const { getFirestore, collection, addDoc, deleteDoc, setDoc, doc, onSnapshot, serverTimestamp, Timestamp, query, where, getDocs, getDoc, writeBatch, updateDoc } = await import(`${SDK}/firebase-firestore.js`);
 
   const app = initializeApp(firebaseConfig);
   const auth = getAuth(app);
@@ -211,7 +231,7 @@ if (DEMO) {
       await deleteDoc(doc(db, "spots", id));
     },
     watchPhotos: (spotId, cb) => onSnapshot(query(collection(db, "photos"), where("spotId", "==", spotId)), (snap) => cb(toList(snap)), () => cb([])),
-    addPhoto: (spotId, data) => addDoc(collection(db, "photos"), { spotId, data, auteur: user.displayName || user.email || "Anonyme", auteurUid: user.uid, creeLe: serverTimestamp() }),
+    addPhoto: (spotId, data) => addDoc(collection(db, "photos"), { spotId, data, auteur: monPseudo() || "Anonyme", auteurUid: user.uid, creeLe: serverTimestamp() }),
     removePhoto: (id) => deleteDoc(doc(db, "photos", id)),
     setAvis: (spotId, data) => setDoc(doc(db, "avis", `${spotId}_${user.uid}`), { ...data, spotId, auteurUid: user.uid, creeLe: serverTimestamp() }),
     removeAvis: (spotId) => deleteDoc(doc(db, "avis", `${spotId}_${user.uid}`)),
@@ -223,6 +243,26 @@ if (DEMO) {
     createInvitation: (code, expire) => setDoc(doc(db, "invitations", code), { creeLe: serverTimestamp(), expire: Timestamp.fromMillis(expire), creePar: user.uid }),
     removeInvitation: (code) => deleteDoc(doc(db, "invitations", code)),
     removeMembre: (uid) => deleteDoc(doc(db, "membres", uid)),
+    watchProfils: (cb) => onSnapshot(collection(db, "profils"), (snap) => cb(toList(snap)), (e) => console.warn("Pseudos indisponibles", e.code)),
+    // Réserve le pseudo (unique), met à jour le profil, puis remplace le vrai nom dans tes anciens spots, avis, photos et signalements.
+    async setPseudo(pseudo) {
+      pseudo = pseudo.trim();
+      const cle = clePseudo(pseudo);
+      const pris = await getDoc(doc(db, "pseudos", cle));
+      if (pris.exists() && pris.data().uid !== user.uid) throw Object.assign(new Error("pris"), { code: "pris" });
+      const ancien = await getDoc(doc(db, "profils", user.uid));
+      const b = writeBatch(db);
+      if (!pris.exists()) b.set(doc(db, "pseudos", cle), { uid: user.uid });
+      if (ancien.exists() && ancien.data().cle && ancien.data().cle !== cle) b.delete(doc(db, "pseudos", ancien.data().cle));
+      b.set(doc(db, "profils", user.uid), { pseudo, cle, majLe: serverTimestamp() });
+      await b.commit();
+      for (const col of ["spots", "avis", "photos", "signalements"]) {
+        try {
+          const mes = await getDocs(query(collection(db, col), where("auteurUid", "==", user.uid)));
+          await Promise.all(mes.docs.filter((d) => d.data().auteur !== pseudo).map((d) => updateDoc(d.ref, { auteur: pseudo })));
+        } catch (e) { console.warn("Nettoyage", col, e); }
+      }
+    },
     logout: () => signOut(auth),
   };
 
@@ -239,17 +279,64 @@ if (DEMO) {
       // Rejoindre la bande avec le lien d'invitation (refusé si le lien est expiré ou supprimé, ou si on est déjà membre).
       try {
         await setDoc(doc(db, "membres", u.uid), {
-          nom: u.displayName || u.email, email: u.email, photo: u.photoURL || null, invite: inviteCode, rejointLe: serverTimestamp(),
+          nom: u.displayName || u.email, email: u.email, photo: null, invite: inviteCode, rejointLe: serverTimestamp(),
         });
         toast("Bienvenue dans la bande 🎉");
       } catch {}
       oublierInvitation();
     }
     $("#login").hidden = true;
+    profilsCharges = false;
+    unsubs.push(store.watchProfils(onProfils));
     store.watch(onSpots, onAvis);
   });
 }
 if (inviteCode && !DEMO) $("#login-invite").hidden = false;
+
+// ---------- Pseudo ----------
+const pseudoDialog = $("#pseudo-dialog");
+const pseudoForm = $("#pseudo-form");
+let pseudoObligatoire = false;
+function onProfils(list) {
+  profils = new Map(list.map((p) => [p.id, p.pseudo]));
+  const premier = !profilsCharges;
+  profilsCharges = true;
+  renderUser(); render(); renderPotes();
+  if (premier && user && !profils.has(user.uid)) ouvrirPseudo(true);
+}
+function ouvrirPseudo(obligatoire) {
+  pseudoObligatoire = obligatoire;
+  $("#pseudo-titre").textContent = obligatoire ? "Choisis ton pseudo" : "Changer de pseudo";
+  $("#pseudo-sub").textContent = obligatoire
+    ? "Ton prénom et ton nom ne seront plus affichés. Les potes verront seulement ton pseudo, sur tes spots, tes avis, tes photos et au classement."
+    : "Il remplacera l'ancien partout, y compris sur ce que tu as déjà posté.";
+  $("#pseudo-annuler").style.display = obligatoire ? "none" : "";
+  pseudoForm.pseudo.value = monPseudo() || "";
+  $("#pseudo-error").textContent = "";
+  $("#me-menu").hidden = true;
+  if (!pseudoDialog.open) pseudoDialog.showModal();
+  setTimeout(() => pseudoForm.pseudo.focus(), 50);
+}
+pseudoDialog.addEventListener("cancel", (e) => { if (pseudoObligatoire) e.preventDefault(); });
+$("#pseudo-annuler").onclick = () => pseudoDialog.close();
+$("#btn-pseudo").onclick = () => ouvrirPseudo(false);
+pseudoForm.onsubmit = async (e) => {
+  e.preventDefault();
+  const v = pseudoForm.pseudo.value.trim().replace(/\s+/g, " ");
+  const err = $("#pseudo-error");
+  if (!PSEUDO_RE.test(v)) { err.textContent = "Entre 3 et 20 caractères : lettres, chiffres, espace, point, tiret ou _."; return; }
+  if (v === monPseudo()) { pseudoDialog.close(); return; }
+  const btn = $("#pseudo-ok"); btn.disabled = true; err.textContent = "";
+  try {
+    await store.setPseudo(v);
+    profils.set(user.uid, v);
+    pseudoDialog.close();
+    renderUser(); render();
+    toast(`Salut @${v} 👋`);
+  } catch (ex) {
+    err.textContent = ex.code === "pris" ? "Ce pseudo est déjà pris, essaie autre chose." : "Impossible d'enregistrer, réessaie.";
+  } finally { btn.disabled = false; }
+};
 
 let cadre = false;
 function onSpots(list) {
@@ -274,10 +361,9 @@ function renderUser() {
   const b = $("#btn-me");
   if (!user) { b.hidden = true; return; }
   b.hidden = false;
-  const nom = user.displayName || user.email || "";
-  if (user.photoURL) { b.style.backgroundImage = `url("${user.photoURL.replace(/"/g, "")}")`; b.textContent = ""; }
-  else { b.style.backgroundImage = ""; b.textContent = initiales(nom); }
-  $("#me-name").textContent = nom;
+  const nom = monPseudo() || (DEMO ? user.displayName : "") || "";
+  b.style.backgroundImage = ""; b.textContent = initiales(nom || "?");
+  $("#me-name").textContent = nom ? `@${nom}` : "Pas encore de pseudo";
   $("#btn-logout").hidden = !store?.logout;
   $("#btn-potes").hidden = !isAdmin;
 }
@@ -295,11 +381,12 @@ function toast(msg) {
 // ---------- Calculs ----------
 // La note d'un spot = moyenne de la note de son auteur et des avis des autres potes.
 function enrichir(s) {
-  const signaux = signalements.filter((x) => x.spotId === s.id).sort((a, b) => (b.creeLe || 0) - (a.creeLe || 0));
-  const autres = avis.filter((a) => a.spotId === s.id && a.auteurUid !== s.auteurUid);
+  const signaux = signalements.filter((x) => x.spotId === s.id).map((x) => ({ ...x, auteur: nomDe(x.auteurUid, x.auteur) })).sort((a, b) => (b.creeLe || 0) - (a.creeLe || 0));
+  const autres = avis.filter((a) => a.spotId === s.id && a.auteurUid !== s.auteurUid).map((a) => ({ ...a, auteur: nomDe(a.auteurUid, a.auteur) }));
   const notes = [s.note, ...autres.map((a) => a.note)];
   return {
     ...s,
+    auteur: nomDe(s.auteurUid, s.auteur),
     categorie: catOf(s.categorie).id,
     infos: (s.infos || []).filter(infoOf),
     avis: autres.sort((a, b) => (b.creeLe || 0) - (a.creeLe || 0)),
@@ -680,7 +767,7 @@ spotForm.onsubmit = async (e) => {
     commentaire: spotForm.commentaire.value.trim(),
     lat: pending.lat,
     lng: pending.lng,
-    auteur: user.displayName || user.email || "Anonyme",
+    auteur: monPseudo() || "Anonyme",
     auteurUid: user.uid,
   };
   spotDialog.close();
@@ -716,7 +803,7 @@ function ouvrirAvis(spotId) {
 avisForm.onsubmit = async (e) => {
   e.preventDefault();
   if (!avisSpot) return;
-  const data = { note: avisStars.get(), commentaire: avisForm.commentaire.value.trim(), auteur: user.displayName || user.email || "Anonyme" };
+  const data = { note: avisStars.get(), commentaire: avisForm.commentaire.value.trim(), auteur: monPseudo() || "Anonyme" };
   const id = avisSpot;
   avisDialog.close();
   try { await store.setAvis(id, data); toast("Avis enregistré"); }
@@ -761,7 +848,7 @@ function renderClassement(all) {
     return p;
   };
   for (const s of all) get(s.auteurUid, s.auteur).spots.push(s);
-  for (const a of avis) if (spots.some((s) => s.id === a.spotId && s.auteurUid !== a.auteurUid)) get(a.auteurUid, a.auteur).nbAvis++;
+  for (const a of avis) if (spots.some((s) => s.id === a.spotId && s.auteurUid !== a.auteurUid)) get(a.auteurUid, nomDe(a.auteurUid, a.auteur)).nbAvis++;
   for (const p of potes.values()) p.nbLikes = p.spots.reduce((n, s) => n + s.nbLikes - (s.jaime && p.uid === user?.uid ? 1 : 0), 0);
   const liste = [...potes.values()].map((p) => {
     const badges = BADGES.filter((b) => b.test(p));
@@ -799,7 +886,7 @@ function renderGalerie() {
   const g = document.getElementById("galerie");
   if (!g) return;
   g.innerHTML = photos.length
-    ? photos.map((p, i) => `<button class="vignette" data-i="${i}"><img src="${esc(p.data)}" alt="Photo de ${esc(p.auteur)}" loading="lazy"></button>`).join("")
+    ? photos.map((p, i) => `<button class="vignette" data-i="${i}"><img src="${esc(p.data)}" alt="Photo de ${esc(nomDe(p.auteurUid, p.auteur))}" loading="lazy"></button>`).join("")
     : '<span class="vide">Pas encore de photo. Sois le premier !</span>';
   g.querySelectorAll(".vignette").forEach((b) => (b.onclick = () => voirPhoto(+b.dataset.i)));
 }
@@ -809,7 +896,7 @@ function voirPhoto(i) {
   photoIdx = (i + photos.length) % photos.length;
   const p = photos[photoIdx];
   $("#photo-grande").src = p.data;
-  $("#photo-legende").textContent = `${p.auteur}${p.creeLe ? " · " + date(p.creeLe) : ""}`;
+  $("#photo-legende").textContent = `${nomDe(p.auteurUid, p.auteur)}${p.creeLe ? " · " + date(p.creeLe) : ""}`;
   $("#btn-photo-del").hidden = !(user && (p.auteurUid === user.uid || isAdmin));
   $("#photo-prev").hidden = $("#photo-next").hidden = photos.length < 2;
   if (!visionneuse.open) visionneuse.showModal();
@@ -870,7 +957,7 @@ function ouvrirSignalement(s) {
 $("#signal-form").onsubmit = async (e) => {
   e.preventDefault();
   const id = signalSpot;
-  const data = { motif: motifChoisi, commentaire: $("#signal-form").commentaire.value.trim(), auteur: user.displayName || user.email || "Anonyme" };
+  const data = { motif: motifChoisi, commentaire: $("#signal-form").commentaire.value.trim(), auteur: monPseudo() || "Anonyme" };
   signalDialog.close();
   try { await store.signaler(id, data); toast("Merci, les potes sont prévenus ⚠️"); }
   catch (err) { toast("Signalement impossible : " + err.message); }
@@ -963,8 +1050,8 @@ function renderPotes() {
   box.innerHTML = `
     <h3>Dans la bande · ${membres.length + 1}</h3>
     <div class="pote"><span class="av">👑</span><span><b>Toi (admin)</b></span></div>
-    ${membres.map((m) => `<div class="pote"><span class="av">${esc(initiales(m.nom))}</span>
-        <span><b>${esc(m.nom)}</b><small>${esc(m.email || "")}${m.rejointLe ? " · depuis le " + jour(m.rejointLe) : ""}</small></span>
+    ${membres.map((m) => `<div class="pote"><span class="av">${esc(initiales(profils.get(m.id) || m.nom))}</span>
+        <span><b>${esc(profils.get(m.id) ? "@" + profils.get(m.id) : "Pas encore de pseudo")}</b><small>${esc(m.nom || "")} · ${esc(m.email || "")}${m.rejointLe ? " · depuis le " + jour(m.rejointLe) : ""}</small></span>
         <button class="btn link danger" data-retirer="${esc(m.id)}">Retirer</button></div>`).join("")}
     ${actives.length ? `<h3>Liens actifs · ${actives.length}</h3>` + actives.map((i) => `<div class="pote"><span class="av">🎟️</span>
         <span><b>…${esc(i.id.slice(-6))}</b><small>expire le ${jour(i.expire)}</small></span>
