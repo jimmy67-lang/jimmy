@@ -195,11 +195,16 @@ if (DEMO) {
   setTimeout(() => { renderUser(); store.watchProfils(onProfils); store.watch(onSpots, onAvis); });
 } else {
   const { initializeApp } = await import(`${SDK}/firebase-app.js`);
-  const { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged } = await import(`${SDK}/firebase-auth.js`);
+  const { initializeAuth, browserLocalPersistence, indexedDBLocalPersistence, browserPopupRedirectResolver, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged } = await import(`${SDK}/firebase-auth.js`);
   const { getFirestore, collection, addDoc, deleteDoc, setDoc, doc, onSnapshot, serverTimestamp, Timestamp, query, where, getDocs, getDoc, writeBatch, updateDoc } = await import(`${SDK}/firebase-firestore.js`);
 
   const app = initializeApp(firebaseConfig);
-  const auth = getAuth(app);
+  // Rester connecté : la session est gardée sur le téléphone (localStorage d'abord, plus fiable sur iPhone,
+  // puis IndexedDB en secours) jusqu'à la déconnexion.
+  const auth = initializeAuth(app, {
+    persistence: [browserLocalPersistence, indexedDBLocalPersistence],
+    popupRedirectResolver: browserPopupRedirectResolver,
+  });
   const db = getFirestore(app);
   const unsubs = [];
   const ms = (v) => v?.toMillis?.() ?? v;
