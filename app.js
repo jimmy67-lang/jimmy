@@ -23,6 +23,14 @@ const INFOS = [
   { id: "cameras", label: "Caméras", emoji: "📹", alerte: true },
 ];
 const infoOf = (id) => INFOS.find((i) => i.id === id);
+const MOTIFS = [
+  { id: "ferme", label: "Fermé / inaccessible", emoji: "🔒" },
+  { id: "travaux", label: "En travaux", emoji: "🚧" },
+  { id: "grille", label: "Grillé (surveillé, police…)", emoji: "👮" },
+  { id: "sale", label: "Trop sale", emoji: "🤢" },
+  { id: "disparu", label: "N'existe plus", emoji: "❌" },
+];
+const motifOf = (id) => MOTIFS.find((m) => m.id === id) || MOTIFS[0];
 const MOIS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
 
 const $ = (s) => document.querySelector(s);
@@ -77,12 +85,14 @@ function distance(a, b) {
 let user = null;
 let spots = [];
 let avis = [];
+let likes = [];
+let signalements = [];
 let position = null;
 let selId = null;
 let urgenceId = null;
 const prefs = (() => { try { return JSON.parse(localStorage.getItem("spots-prefs")) || {}; } catch { return {}; } })();
-const filtres = { cats: new Set(prefs.cats || CATEGORIES.map((c) => c.id)), min: prefs.min || 0 };
-const savePrefs = () => { try { localStorage.setItem("spots-prefs", JSON.stringify({ cats: [...filtres.cats], min: filtres.min })); } catch {} };
+const filtres = { cats: new Set(prefs.cats || CATEGORIES.map((c) => c.id)), min: prefs.min || 0, aimes: !!prefs.aimes };
+const savePrefs = () => { try { localStorage.setItem("spots-prefs", JSON.stringify({ cats: [...filtres.cats], min: filtres.min, aimes: filtres.aimes, theme: prefs.theme || "auto" })); } catch {} };
 
 // ---------- Carte ----------
 const map = L.map("map", { zoomControl: false, attributionControl: true, maxZoom: 19 }).setView(STRASBOURG, 14);
@@ -94,7 +104,7 @@ L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
 const markers = new Map();
 let meMarker = null, meCircle = null;
 const mkIcon = (s, sel) => L.divIcon({
-  className: "mk" + (sel ? " sel" : ""),
+  className: "mk" + (sel ? " sel" : "") + (s.signale ? " signale" : ""),
   html: `<div style="--c:${couleur(s.moyenne)}"><span>${catOf(s.categorie).emoji}</span></div>`,
   iconSize: [42, 42], iconAnchor: [21, 46],
 });
@@ -119,7 +129,7 @@ if (DEMO) {
   const write = (k, v) => localStorage.setItem(k, JSON.stringify(v));
   let cbS = () => {}, cbA = () => {};
   const photoCbs = new Set();
-  const emit = () => { cbS(read("spots-demo")); cbA(read("avis-demo")); invitations = read("invit-demo"); membres = read("membres-demo"); renderPotes(); };
+  const emit = () => { likes = read("likes-demo"); signalements = read("signal-demo"); cbS(read("spots-demo")); cbA(read("avis-demo")); invitations = read("invit-demo"); membres = read("membres-demo"); renderPotes(); };
   user = { uid: "demo", displayName: "Mode démo", email: "demo@exemple.fr" };
   isAdmin = true;
   store = {
@@ -146,6 +156,16 @@ if (DEMO) {
       emit();
     },
     async removeAvis(spotId) { write("avis-demo", read("avis-demo").filter((x) => x.id !== `${spotId}_${user.uid}`)); emit(); },
+    async like(spotId, oui) {
+      const id = `${spotId}_${user.uid}`;
+      const rest = read("likes-demo").filter((x) => x.id !== id);
+      write("likes-demo", oui ? [...rest, { id, spotId, auteurUid: user.uid, creeLe: Date.now() }] : rest); emit();
+    },
+    async signaler(spotId, data) {
+      const id = `${spotId}_${user.uid}`;
+      write("signal-demo", [...read("signal-demo").filter((x) => x.id !== id), { ...data, id, spotId, auteurUid: user.uid, creeLe: Date.now() }]); emit();
+    },
+    async removeSignalements(ids) { write("signal-demo", read("signal-demo").filter((x) => !ids.includes(x.id))); emit(); },
     async createInvitation(code, expire) { write("invit-demo", [...read("invit-demo"), { id: code, expire, creeLe: Date.now() }]); emit(); },
     async removeInvitation(code) { write("invit-demo", read("invit-demo").filter((x) => x.id !== code)); emit(); },
     async removeMembre(uid) { write("membres-demo", read("membres-demo").filter((x) => x.id !== uid)); emit(); },
@@ -175,6 +195,8 @@ if (DEMO) {
     watch(s, a) {
       unsubs.push(onSnapshot(collection(db, "spots"), (snap) => s(toList(snap)), onErr));
       unsubs.push(onSnapshot(collection(db, "avis"), (snap) => a(toList(snap)), () => {}));
+      unsubs.push(onSnapshot(collection(db, "likes"), (snap) => { likes = toList(snap); render(); }, () => {}));
+      unsubs.push(onSnapshot(collection(db, "signalements"), (snap) => { signalements = toList(snap); render(); }, () => {}));
       unsubs.push(onSnapshot(collection(db, "membres"), (snap) => { membres = toList(snap); renderPotes(); }, () => {}));
       // Seul l'admin a le droit de lire les invitations : si ça passe, on est admin.
       unsubs.push(onSnapshot(collection(db, "invitations"),
@@ -193,6 +215,11 @@ if (DEMO) {
     removePhoto: (id) => deleteDoc(doc(db, "photos", id)),
     setAvis: (spotId, data) => setDoc(doc(db, "avis", `${spotId}_${user.uid}`), { ...data, spotId, auteurUid: user.uid, creeLe: serverTimestamp() }),
     removeAvis: (spotId) => deleteDoc(doc(db, "avis", `${spotId}_${user.uid}`)),
+    like: (spotId, oui) => oui
+      ? setDoc(doc(db, "likes", `${spotId}_${user.uid}`), { spotId, auteurUid: user.uid, creeLe: serverTimestamp() })
+      : deleteDoc(doc(db, "likes", `${spotId}_${user.uid}`)),
+    signaler: (spotId, data) => setDoc(doc(db, "signalements", `${spotId}_${user.uid}`), { ...data, spotId, auteurUid: user.uid, creeLe: serverTimestamp() }),
+    removeSignalements: (ids) => Promise.all(ids.map((id) => deleteDoc(doc(db, "signalements", id)))),
     createInvitation: (code, expire) => setDoc(doc(db, "invitations", code), { creeLe: serverTimestamp(), expire: Timestamp.fromMillis(expire), creePar: user.uid }),
     removeInvitation: (code) => deleteDoc(doc(db, "invitations", code)),
     removeMembre: (uid) => deleteDoc(doc(db, "membres", uid)),
@@ -268,6 +295,7 @@ function toast(msg) {
 // ---------- Calculs ----------
 // La note d'un spot = moyenne de la note de son auteur et des avis des autres potes.
 function enrichir(s) {
+  const signaux = signalements.filter((x) => x.spotId === s.id).sort((a, b) => (b.creeLe || 0) - (a.creeLe || 0));
   const autres = avis.filter((a) => a.spotId === s.id && a.auteurUid !== s.auteurUid);
   const notes = [s.note, ...autres.map((a) => a.note)];
   return {
@@ -277,10 +305,14 @@ function enrichir(s) {
     avis: autres.sort((a, b) => (b.creeLe || 0) - (a.creeLe || 0)),
     moyenne: notes.reduce((x, y) => x + y, 0) / notes.length,
     nbNotes: notes.length,
+    nbLikes: likes.filter((l) => l.spotId === s.id).length,
+    jaime: !!user && likes.some((l) => l.spotId === s.id && l.auteurUid === user.uid),
+    signaux,
+    signale: signaux.length > 0,
     dist: position ? distance(position, s) : null,
   };
 }
-function visibles(all) { return all.filter((s) => filtres.cats.has(s.categorie) && s.moyenne >= filtres.min); }
+function visibles(all) { return all.filter((s) => filtres.cats.has(s.categorie) && s.moyenne >= filtres.min && (!filtres.aimes || s.jaime)); }
 
 // ---------- Panneau du bas ----------
 const sheet = $("#sheet");
@@ -351,7 +383,7 @@ function render() {
     <li class="card" data-id="${esc(s.id)}">
       <div class="ico">${catOf(s.categorie).emoji}</div>
       <div class="txt"><b>${esc(s.nom)}</b><div class="meta">${s.dist != null ? `${distTxt(s.dist)} · ` : ""}${esc(catOf(s.categorie).label)}${s.infos.length ? " · " + s.infos.map((i) => infoOf(i).emoji).join("") : ""} · ${esc(s.auteur)}</div></div>
-      <div class="score"><span class="pill ${niveau(s.moyenne)}">★ ${noteTxt(s.moyenne)}</span><small>${s.nbNotes} avis</small></div>
+      <div class="score"><span class="pill ${niveau(s.moyenne)}">★ ${noteTxt(s.moyenne)}</span><small>${s.signale ? '<span class="warn">⚠️ signalé</span>' : `${s.nbLikes ? `${s.jaime ? "❤️" : "🤍"} ${s.nbLikes} · ` : ""}${s.nbNotes} avis`}</small></div>
     </li>`).join("");
   list.querySelectorAll(".card").forEach((li) => (li.onclick = () => ouvrirDetail(li.dataset.id, true)));
 
@@ -430,12 +462,18 @@ function renderDetail() {
     </div>
     <div class="detail-hero">
       <div class="ico">${cat.emoji}</div>
+      <button class="like${s.jaime ? " on" : ""}" id="btn-like" aria-label="J'aime" aria-pressed="${s.jaime}"><span>${s.jaime ? "❤️" : "🤍"}</span><b>${s.nbLikes}</b></button>
       <div><h2>${esc(s.nom)}</h2><div class="meta">${s.dist != null ? `${distTxt(s.dist)} · ${marche(s.dist)}` : `Ajouté par ${esc(s.auteur)}`}</div></div>
     </div>
     ${urgenceId === s.id ? `<div class="urgence-banner">
         <div>🚨 Spot le plus rapide : <b>${s.dist != null ? marche(s.dist) : "tout près"}</b></div>
         ${urgenceDecompte > 0 ? `<div class="decompte">Itinéraire lancé dans <b>${urgenceDecompte}</b>…</div>
           <div class="row"><button class="btn ghost" id="btn-urg-stop">Rester ici</button><button class="btn danger-fill" id="btn-urg-go">🧭 Y aller</button></div>` : ""}
+      </div>` : ""}
+    ${s.signale ? `<div class="signal-banner">
+        <b>⚠️ Signalé par ${s.signaux.length} pote${s.signaux.length > 1 ? "s" : ""}</b>
+        ${s.signaux.map((x) => `<div>${motifOf(x.motif).emoji} ${esc(motifOf(x.motif).label)} <small>· ${esc(x.auteur)}${x.creeLe ? ", " + date(x.creeLe) : ""}</small>${x.commentaire ? `<br><i>« ${esc(x.commentaire)} »</i>` : ""}</div>`).join("")}
+        ${isAdmin || s.signaux.some((x) => user && x.auteurUid === user.uid) ? `<button class="btn ghost petit" id="btn-resolu">✅ ${isAdmin ? "C'est réglé, retirer les signalements" : "Retirer mon signalement"}</button>` : ""}
       </div>` : ""}
     ${s.infos.length ? `<div class="tags">${s.infos.map((i) => { const x = infoOf(i); return `<span class="tag-info${x.alerte ? " alerte" : ""}">${x.emoji} ${esc(x.label)}</span>`; }).join("")}</div>` : ""}
     <div class="big-score">
@@ -455,7 +493,7 @@ function renderDetail() {
       <div class="galerie" id="galerie"><span class="vide">Chargement…</span></div>
     </div>
     <div class="avis-list">
-      <h3>Avis</h3>
+      <div class="photos-head"><h3>Avis</h3><button class="btn link petit signal-lien" id="btn-signaler">⚠️ Signaler un problème</button></div>
       ${tous.map((a) => `<div class="avis-item">
           <div class="av">${esc(initiales(a.auteur))}</div>
           <div><div class="who">${esc(a.auteur)}<span>${etoiles(a.note)}</span></div>
@@ -464,6 +502,15 @@ function renderDetail() {
         </div>`).join("")}
     </div>`;
   $("#btn-back").onclick = fermerDetail;
+  $("#btn-like").onclick = async () => {
+    try { await store.like(s.id, !s.jaime); if (!s.jaime) toast("❤️ Ajouté à tes spots aimés"); }
+    catch (err) { toast("Impossible : " + err.message); }
+  };
+  $("#btn-signaler").onclick = () => ouvrirSignalement(s);
+  $("#btn-resolu")?.addEventListener("click", async () => {
+    const ids = s.signaux.filter((x) => isAdmin || x.auteurUid === user.uid).map((x) => x.id);
+    try { await store.removeSignalements(ids); toast("Signalement retiré"); } catch (err) { toast(err.message); }
+  });
   suivrePhotos(s.id);
   $("#photo-input").onchange = async (e) => {
     const f = e.target.files[0]; e.target.value = "";
@@ -499,8 +546,10 @@ function renderChips() {
   const c = $("#chips");
   const tout = filtres.cats.size === CATEGORIES.length;
   c.innerHTML =
+    `<button class="chip note${filtres.aimes ? " on" : ""}" data-aimes>${filtres.aimes ? "❤️" : "🤍"} Aimés</button>` +
     `<button class="chip note${filtres.min ? " on" : ""}" data-note>★ ${filtres.min ? filtres.min + (filtres.min < 5 ? "+" : "") : "Toutes notes"}</button>` +
     CATEGORIES.map((x) => `<button class="chip${!tout && filtres.cats.has(x.id) ? " on" : ""}" data-cat="${x.id}">${x.emoji} ${esc(x.label)}</button>`).join("");
+  c.querySelector("[data-aimes]").onclick = () => { filtres.aimes = !filtres.aimes; savePrefs(); renderChips(); render(); };
   c.querySelector("[data-note]").onclick = () => {
     filtres.min = NOTES_MIN[(NOTES_MIN.indexOf(filtres.min) + 1) % NOTES_MIN.length];
     savePrefs(); renderChips(); render();
@@ -698,34 +747,37 @@ const BADGES = [
   { id: "nuit", emoji: "🦉", label: "Noctambule", test: (p) => p.spots.some((s) => { const h = new Date(s.creeLe || 0).getHours(); return s.creeLe && (h >= 22 || h < 5); }) },
   { id: "urgence", emoji: "🚑", label: "Urgentiste", test: (p) => p.spots.some((s) => s.categorie === "urgence") },
   { id: "ruelles", emoji: "🐀", label: "Rat des ruelles", test: (p) => p.spots.filter((s) => s.categorie === "ruelle" || s.categorie === "impasse").length >= 3 },
+  { id: "populaire", emoji: "💖", label: "Populaire (10 ❤️ reçus)", test: (p) => p.nbLikes >= 10 },
+  { id: "vigie", emoji: "🔦", label: "Vigie (a signalé un spot)", test: (p) => signalements.some((x) => x.auteurUid === p.uid) },
   { id: "gout", emoji: "👑", label: "Bon goût (un spot à 4,5+)", test: (p) => p.spots.some((s) => s.moyenne >= 4.5 && s.nbNotes >= 3) },
 ];
 
 function renderClassement(all) {
   const potes = new Map();
   const get = (uid, nom) => {
-    if (!potes.has(uid)) potes.set(uid, { uid, nom, spots: [], nbAvis: 0 });
+    if (!potes.has(uid)) potes.set(uid, { uid, nom, spots: [], nbAvis: 0, nbLikes: 0 });
     const p = potes.get(uid);
     if (nom) p.nom = nom;
     return p;
   };
   for (const s of all) get(s.auteurUid, s.auteur).spots.push(s);
   for (const a of avis) if (spots.some((s) => s.id === a.spotId && s.auteurUid !== a.auteurUid)) get(a.auteurUid, a.auteur).nbAvis++;
+  for (const p of potes.values()) p.nbLikes = p.spots.reduce((n, s) => n + s.nbLikes - (s.jaime && p.uid === user?.uid ? 1 : 0), 0);
   const liste = [...potes.values()].map((p) => {
     const badges = BADGES.filter((b) => b.test(p));
-    return { ...p, badges, points: p.spots.length * 10 + p.nbAvis * 3 + badges.length * 5 };
+    return { ...p, badges, points: p.spots.length * 10 + p.nbAvis * 3 + p.nbLikes * 2 + badges.length * 5 };
   }).sort((a, b) => b.points - a.points);
 
   const medaille = ["🥇", "🥈", "🥉"];
   $("#pane-classement").innerHTML = !liste.length
     ? '<div class="empty"><div>🏆</div>Personne au classement pour l\'instant.<br>Ajoute un spot pour ouvrir le bal !</div>'
-    : `<p class="bareme">10 pts par spot · 3 pts par avis · 5 pts par badge</p>
+    : `<p class="bareme">10 pts par spot · 3 pts par avis · 2 pts par ❤️ reçu · 5 pts par badge</p>
       <ol class="classement">${liste.map((p, i) => `
         <li class="${user && p.uid === user.uid ? "moi" : ""}">
           <span class="rang">${medaille[i] || i + 1}</span>
           <span class="av">${esc(initiales(p.nom))}</span>
           <span class="qui"><b>${esc(p.nom)}${user && p.uid === user.uid ? " (toi)" : ""}</b>
-            <small>${p.spots.length} spot${p.spots.length > 1 ? "s" : ""} · ${p.nbAvis} avis</small>
+            <small>${p.spots.length} spot${p.spots.length > 1 ? "s" : ""} · ${p.nbAvis} avis · ${p.nbLikes} ❤️</small>
             <span class="badges">${p.badges.map((b) => `<span title="${esc(b.label)}">${b.emoji}</span>`).join("")}</span></span>
           <span class="pts">${p.points}<small>pts</small></span>
         </li>`).join("")}</ol>
@@ -773,6 +825,50 @@ $("#btn-photo-del").onclick = async () => {
   try { await store.removePhoto(p.id); toast("Photo supprimée"); } catch (err) { toast(err.message); }
 };
 
+// ---------- Mode nuit ----------
+// Auto : sombre de 20 h à 7 h (heure du téléphone). Sinon clair ou sombre au choix.
+const THEMES = { auto: "🌗 Thème : auto (nuit à 20 h)", clair: "☀️ Thème : clair", sombre: "🌙 Thème : sombre" };
+function appliquerTheme() {
+  const t = prefs.theme || "auto";
+  const h = new Date().getHours();
+  const sombre = t === "sombre" || (t === "auto" && (h >= 20 || h < 7));
+  document.documentElement.dataset.theme = sombre ? "sombre" : "clair";
+  document.querySelector('meta[name="theme-color"]').content = sombre ? "#14161f" : "#ffd400";
+  $("#btn-theme").textContent = THEMES[t];
+}
+$("#btn-theme").onclick = (e) => {
+  e.stopPropagation();
+  const ordre = ["auto", "sombre", "clair"];
+  prefs.theme = ordre[(ordre.indexOf(prefs.theme || "auto") + 1) % ordre.length];
+  savePrefs(); appliquerTheme();
+};
+appliquerTheme();
+setInterval(appliquerTheme, 60000);
+
+// ---------- Signalement ----------
+const signalDialog = $("#signal-dialog");
+let signalSpot = null, motifChoisi = "ferme";
+$("#motif-pick").innerHTML = MOTIFS.map((m) => `<button type="button" data-motif="${m.id}">${m.emoji} ${esc(m.label)}</button>`).join("");
+const setMotif = (id) => { motifChoisi = id; document.querySelectorAll("#motif-pick button").forEach((b) => b.classList.toggle("on", b.dataset.motif === id)); };
+document.querySelectorAll("#motif-pick button").forEach((b) => (b.onclick = () => setMotif(b.dataset.motif)));
+function ouvrirSignalement(s) {
+  signalSpot = s.id;
+  const mien = s.signaux.find((x) => user && x.auteurUid === user.uid);
+  $("#signal-form").reset();
+  setMotif(mien?.motif || "ferme");
+  $("#signal-form").commentaire.value = mien?.commentaire || "";
+  $("#signal-spot").textContent = s.nom;
+  signalDialog.showModal();
+}
+$("#signal-form").onsubmit = async (e) => {
+  e.preventDefault();
+  const id = signalSpot;
+  const data = { motif: motifChoisi, commentaire: $("#signal-form").commentaire.value.trim(), auteur: user.displayName || user.email || "Anonyme" };
+  signalDialog.close();
+  try { await store.signaler(id, data); toast("Merci, les potes sont prévenus ⚠️"); }
+  catch (err) { toast("Signalement impossible : " + err.message); }
+};
+
 // ---------- Mode urgence ----------
 let urgenceLigne = null;
 let urgenceDecompte = 0, urgenceTimer = null;
@@ -806,7 +902,7 @@ $("#btn-urgence").onclick = async () => {
   catch { fab.classList.remove("loading"); return toast("Active la localisation pour le mode urgence."); }
   fab.classList.remove("loading");
   // Tous les spots, sans filtres. Score = note moyenne, pénalisée par la distance (1 étoile par 200 m).
-  const cands = spots.map(enrichir).filter((s) => s.dist <= 1500);
+  const cands = spots.map(enrichir).filter((s) => s.dist <= 1500 && !s.signale);
   if (!cands.length) return toast("Aucun spot à moins de 1,5 km. Courage !");
   const best = cands.reduce((a, b) => (b.moyenne - b.dist / 200 > a.moyenne - a.dist / 200 ? b : a));
   ouvrirDetail(best.id);

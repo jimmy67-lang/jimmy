@@ -25,6 +25,7 @@
     <button id="btn-me" class="avatar" aria-label="Mon compte"></button>
     <div id="me-menu" class="menu" hidden>
       <div id="me-name"></div>
+      <button id="btn-theme">🌗 Thème : auto</button>
       <button id="btn-potes" hidden>👥 Mes potes et invitations</button>
       <button id="btn-install-menu" hidden>📲 Installer l'app</button>
       <button id="btn-logout">Se déconnecter</button>
@@ -161,6 +162,24 @@
     <button class="vis-btn nav" id="photo-prev" aria-label="Photo précédente">‹</button>
     <button class="vis-btn nav" id="photo-next" aria-label="Photo suivante">›</button>
     <div class="vis-bas"><span id="photo-legende"></span><button class="btn link danger" id="btn-photo-del">Supprimer</button></div>
+  </dialog>
+
+  <dialog id="signal-dialog" class="sheet-dialog">
+    <form id="signal-form" method="dialog">
+      <div class="grab"><span></span></div>
+      <h2>Signaler un problème</h2>
+      <p class="sub" id="signal-spot"></p>
+      <div class="field">Qu'est-ce qui se passe ?
+        <div class="cat-pick" id="motif-pick"></div>
+      </div>
+      <label class="field">Précision <small>(facultatif)</small>
+        <textarea name="commentaire" maxlength="200" rows="2" placeholder="Ex : grille fermée depuis lundi"></textarea>
+      </label>
+      <div class="row">
+        <button type="button" class="btn ghost" data-close>Annuler</button>
+        <button type="submit" class="btn danger-fill">Signaler</button>
+      </div>
+    </form>
   </dialog>
 
   <dialog id="confirm-dialog" class="sheet-dialog">
