@@ -136,6 +136,7 @@ if (DEMO) {
   const write = (k, v) => localStorage.setItem(k, JSON.stringify(v));
   let cbS = () => {}, cbA = () => {};
   const photoCbs = new Set();
+  let reactCb = () => {};
   const emit = () => { likes = read("likes-demo"); signalements = read("signal-demo"); cbS(read("spots-demo")); cbA(read("avis-demo")); invitations = read("invit-demo"); membres = read("membres-demo"); renderPotes(); };
   user = { uid: "demo", displayName: "Mode démo", email: "demo@exemple.fr" };
   isAdmin = true;
@@ -176,6 +177,18 @@ if (DEMO) {
     async createInvitation(code, expire) { write("invit-demo", [...read("invit-demo"), { id: code, expire, creeLe: Date.now() }]); emit(); },
     async removeInvitation(code) { write("invit-demo", read("invit-demo").filter((x) => x.id !== code)); emit(); },
     async removeMembre(uid) { write("membres-demo", read("membres-demo").filter((x) => x.id !== uid)); emit(); },
+    watchReactions(cb) { reactCb = cb; cb(read("reactions-demo")); return () => {}; },
+    async react(cle, emoji) {
+      const id = `${cle}_${user.uid}`;
+      const rest = read("reactions-demo").filter((x) => x.id !== id);
+      write("reactions-demo", emoji ? [...rest, { id, cle, emoji, auteurUid: user.uid, creeLe: Date.now() }] : rest);
+      reactCb(read("reactions-demo"));
+    },
+    watchPhotosRecentes(cb) {
+      const f = () => cb(read("photos-demo").sort((a, b) => b.creeLe - a.creeLe).slice(0, 6));
+      photoCbs.add(f); f();
+      return () => photoCbs.delete(f);
+    },
     watchProfils(cb) {
       const f = () => cb(read("profils-demo"));
       f(); return () => {};
@@ -192,11 +205,11 @@ if (DEMO) {
   };
   oublierInvitation();
   // Attendre que tout le script soit chargé avant le premier affichage.
-  setTimeout(() => { renderUser(); store.watchProfils(onProfils); store.watch(onSpots, onAvis); });
+  setTimeout(() => { renderUser(); store.watchProfils(onProfils); store.watch(onSpots, onAvis); store.watchReactions(onReactions); });
 } else {
   const { initializeApp } = await import(`${SDK}/firebase-app.js`);
   const { initializeAuth, browserLocalPersistence, indexedDBLocalPersistence, browserPopupRedirectResolver, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged } = await import(`${SDK}/firebase-auth.js`);
-  const { getFirestore, collection, addDoc, deleteDoc, setDoc, doc, onSnapshot, serverTimestamp, Timestamp, query, where, getDocs, getDoc, writeBatch, updateDoc } = await import(`${SDK}/firebase-firestore.js`);
+  const { getFirestore, collection, addDoc, deleteDoc, setDoc, doc, onSnapshot, serverTimestamp, Timestamp, query, where, getDocs, getDoc, writeBatch, updateDoc, orderBy, limit } = await import(`${SDK}/firebase-firestore.js`);
 
   const app = initializeApp(firebaseConfig);
   // Rester connecté : la session est gardée sur le téléphone (localStorage d'abord, plus fiable sur iPhone,
@@ -248,6 +261,12 @@ if (DEMO) {
     createInvitation: (code, expire) => setDoc(doc(db, "invitations", code), { creeLe: serverTimestamp(), expire: Timestamp.fromMillis(expire), creePar: user.uid }),
     removeInvitation: (code) => deleteDoc(doc(db, "invitations", code)),
     removeMembre: (uid) => deleteDoc(doc(db, "membres", uid)),
+    // Fil d'activité : réactions emoji (une par pote et par activité) et dernières photos.
+    watchReactions: (cb) => onSnapshot(collection(db, "reactions"), (snap) => cb(toList(snap)), (e) => console.warn("Réactions indisponibles", e.code)),
+    react: (cle, emoji) => emoji
+      ? setDoc(doc(db, "reactions", `${cle}_${user.uid}`), { cle, emoji, auteurUid: user.uid, creeLe: serverTimestamp() })
+      : deleteDoc(doc(db, "reactions", `${cle}_${user.uid}`)),
+    watchPhotosRecentes: (cb) => onSnapshot(query(collection(db, "photos"), orderBy("creeLe", "desc"), limit(6)), (snap) => cb(toList(snap)), () => cb([])),
     watchProfils: (cb) => onSnapshot(collection(db, "profils"), (snap) => cb(toList(snap)), (e) => console.warn("Pseudos indisponibles", e.code)),
     // Réserve le pseudo (unique), met à jour le profil, puis remplace le vrai nom dans tes anciens spots, avis, photos et signalements.
     async setPseudo(pseudo) {
@@ -294,6 +313,8 @@ if (DEMO) {
     profilsCharges = false;
     unsubs.push(store.watchProfils(onProfils));
     store.watch(onSpots, onAvis);
+    unsubs.push(store.watchReactions(onReactions));
+    if (photosFilStop) { photosFilStop(); photosFilStop = null; }
   });
 }
 if (inviteCode && !DEMO) $("#login-invite").hidden = false;
@@ -517,6 +538,7 @@ function render() {
   renderNearest(vis);
   renderDuMois(all);
   renderClassement(all);
+  renderFil();
   if (selId) renderDetail();
 }
 
@@ -920,6 +942,123 @@ $("#btn-avis-del").onclick = async () => {
   catch (err) { toast("Impossible de retirer ton avis : " + err.message); }
 };
 
+// ---------- Fil d'activité ----------
+const EMOJIS = ["🔥", "😂", "💦", "👏", "🤢"];
+let reactions = [];
+let photosFil = [];
+let photosFilStop = null;
+let segment = "fil";
+const cleVu = () => `fil-vu-${user?.uid || "?"}`;
+function dernierVu() {
+  let v = Number(localStorage.getItem(cleVu()));
+  if (!v) { v = Date.now() - 24 * 3600e3; try { localStorage.setItem(cleVu(), String(v)); } catch {} }
+  return v;
+}
+function onReactions(list) { reactions = list; renderFil(); }
+const ilya = (t) => {
+  const s = (Date.now() - t) / 1000;
+  if (s < 60) return "à l'instant";
+  if (s < 3600) return `il y a ${Math.floor(s / 60)} min`;
+  if (s < 86400) return `il y a ${Math.floor(s / 3600)} h`;
+  const j = Math.floor(s / 86400);
+  return j < 7 ? `il y a ${j} j` : new Date(t).toLocaleDateString("fr-FR", { day: "numeric", month: "short" });
+};
+function evenements() {
+  const parId = new Map(spots.map((s) => [s.id, s]));
+  const ev = [];
+  const t = (x) => x.creeLe || Date.now();
+  for (const s of spots) ev.push({ cle: `s_${s.id}`, type: "spot", uid: s.auteurUid, nom: s.auteur, t: t(s), spot: s });
+  for (const a of avis) {
+    const s = parId.get(a.spotId);
+    if (s && s.auteurUid !== a.auteurUid) ev.push({ cle: `a_${a.id}`, type: "avis", uid: a.auteurUid, nom: a.auteur, t: t(a), spot: s, note: a.note, com: a.commentaire });
+  }
+  for (const l of likes) {
+    const s = parId.get(l.spotId);
+    if (s) ev.push({ cle: `l_${l.id}`, type: "like", uid: l.auteurUid, t: t(l), spot: s });
+  }
+  for (const p of photosFil) {
+    const s = parId.get(p.spotId);
+    if (s) ev.push({ cle: `p_${p.id}`, type: "photo", uid: p.auteurUid, nom: p.auteur, t: t(p), spot: s, img: p.data });
+  }
+  return ev.sort((a, b) => b.t - a.t).slice(0, 40);
+}
+function nouveautes() {
+  if (!user) return 0;
+  const vu = dernierVu();
+  const ev = evenements();
+  const miens = new Set(ev.filter((e) => e.uid === user.uid).map((e) => e.cle));
+  return ev.filter((e) => e.uid !== user.uid && e.t > vu).length
+    + reactions.filter((r) => r.auteurUid !== user.uid && miens.has(r.cle) && (r.creeLe || 0) > vu).length;
+}
+const filVisible = () => paneCourant === "classement" && segment === "fil" && !sheet.classList.contains("min") && !selId;
+function marquerVu() { try { localStorage.setItem(cleVu(), String(Date.now())); } catch {} majBadge(); }
+function majBadge() {
+  const n = nouveautes();
+  const b = $("#tab-badge");
+  b.hidden = !n;
+  b.textContent = n > 9 ? "9+" : n;
+}
+let toastNouveautes = false;
+function renderFil() {
+  const ul = $("#fil");
+  if (!ul || !user) return;
+  const ev = evenements();
+  const vu = dernierVu();
+  const texte = (e) => {
+    const a = e.uid === user.uid ? "as" : "a";
+    const lien = `<a data-open="${esc(e.spot.id)}">${esc(e.spot.nom)}</a>`;
+    if (e.type === "spot") return `${a} ajouté ${lien} ${catOf(e.spot.categorie).emoji}`;
+    if (e.type === "avis") return `${a} noté ${lien} <span class="pill ${niveau(e.note)}">★ ${e.note}</span>${e.com ? `<q>${esc(e.com)}</q>` : ""}`;
+    if (e.type === "like") return `${a} liké ${lien} ❤️`;
+    return `${a} ajouté une photo de ${lien}<img src="${e.img}" alt="" loading="lazy">`;
+  };
+  ul.innerHTML = !ev.length
+    ? '<li class="empty"><div>🔔</div>Rien pour l\'instant.<br>Les spots, avis, likes et photos des potes apparaîtront ici.</li>'
+    : ev.map((e) => {
+        const qui = e.uid === user.uid ? "Tu" : nomDe(e.uid, e.nom);
+        const rs = reactions.filter((r) => r.cle === e.cle);
+        const mien = rs.find((r) => r.auteurUid === user.uid)?.emoji;
+        return `<li class="ev${e.uid !== user.uid && e.t > vu ? " neuf" : ""}">
+          <span class="av">${esc(initiales(qui))}</span>
+          <div class="ev-c">
+            <p><b>${esc(qui)}</b> ${texte(e)}</p>
+            <small>${ilya(e.t)}</small>
+            <div class="reacts" data-cle="${esc(e.cle)}">${EMOJIS.map((em) => {
+              const n = rs.filter((r) => r.emoji === em).length;
+              return `<button class="${mien === em ? "on" : ""}${n ? "" : " vide"}" data-em="${em}">${em}${n ? `<span>${n}</span>` : ""}</button>`;
+            }).join("")}</div>
+          </div></li>`;
+      }).join("");
+  ul.querySelectorAll("[data-open]").forEach((a) => (a.onclick = () => ouvrirDetail(a.dataset.open, true)));
+  ul.querySelectorAll(".reacts button").forEach((b) => (b.onclick = async () => {
+    const cle = b.parentElement.dataset.cle;
+    const mien = reactions.find((r) => r.cle === cle && r.auteurUid === user.uid)?.emoji;
+    try { await store.react(cle, mien === b.dataset.em ? null : b.dataset.em); if (navigator.vibrate) navigator.vibrate(10); }
+    catch { toast("Les réactions ne sont pas encore activées (règles Firebase à mettre à jour)."); }
+  }));
+  if (filVisible()) marquerVu(); else majBadge();
+  // À l'ouverture de l'app : petit résumé des nouveautés.
+  if (!toastNouveautes && spots.length) {
+    toastNouveautes = true;
+    setTimeout(() => { const n = nouveautes(); if (n && !filVisible()) toast(`${n} nouveauté${n > 1 ? "s" : ""} chez les potes 👀 (onglet Activité)`); }, 2500);
+  }
+}
+function ouvrirFil() {
+  if (!photosFilStop && store?.watchPhotosRecentes) photosFilStop = store.watchPhotosRecentes((l) => { photosFil = l; renderFil(); });
+  renderFil();
+}
+function choisirSegment(nom) {
+  segment = nom;
+  $("#seg-fil").classList.toggle("on", nom === "fil");
+  $("#seg-classement").classList.toggle("on", nom === "classement");
+  $("#fil-box").hidden = nom !== "fil";
+  $("#classement-box").hidden = nom !== "classement";
+  if (nom === "fil") renderFil();
+}
+$("#seg-fil").onclick = () => choisirSegment("fil");
+$("#seg-classement").onclick = () => choisirSegment("classement");
+setInterval(() => { if (filVisible()) renderFil(); }, 60000);
+
 // ---------- Barre d'onglets (en bas, à portée de pouce) ----------
 let paneCourant = "spots";
 function majTabbar() {
@@ -930,6 +1069,7 @@ function afficherPane(nom) {
   paneCourant = nom;
   for (const n of ["spots", "classement", "moi"]) $(`#pane-${n}`).hidden = n !== nom;
   $("#view-list").scrollTop = 0;
+  if (nom === "classement") ouvrirFil();
 }
 document.querySelectorAll("#tabbar [data-tab]").forEach((b) => (b.onclick = () => {
   const tab = b.dataset.tab;

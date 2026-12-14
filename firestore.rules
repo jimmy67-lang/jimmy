@@ -91,6 +91,18 @@ service cloud.firestore {
       allow delete: if estUnPote() && resource.data.auteurUid == request.auth.uid;
     }
 
+    // Réactions emoji du fil d'activité : une par pote et par activité, id "<cléActivité>_<uidDuPote>".
+    match /reactions/{reactionId} {
+      allow read: if estUnPote();
+      allow create, update: if estUnPote()
+        && request.resource.data.keys().hasOnly(["cle", "emoji", "auteurUid", "creeLe"])
+        && texte(request.resource.data.cle, 200)
+        && reactionId == request.resource.data.cle + "_" + request.auth.uid
+        && request.resource.data.emoji in ["🔥", "😂", "💦", "👏", "🤢"]
+        && request.resource.data.auteurUid == request.auth.uid;
+      allow delete: if estUnPote() && resource.data.auteurUid == request.auth.uid;
+    }
+
     // Un signalement par pote et par spot (modifiable). L'admin peut les retirer quand c'est réglé.
     match /signalements/{sigId} {
       allow read: if estUnPote();

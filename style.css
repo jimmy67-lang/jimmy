@@ -544,3 +544,35 @@ input, textarea, select { font-size: 16px !important; }
 #fab-add, :root[data-theme="sombre"] #fab-add { background: var(--jaune); color: #14161f; font-size: 30px; font-weight: 800; box-shadow: 0 6px 18px rgba(0,0,0,.35), 0 0 0 3px rgba(20,22,31,.9); }
 
 .leaflet-bottom { bottom: var(--tab); }
+
+/* ---------- Fil d'activité ---------- */
+.seg { display: flex; gap: 6px; padding: 4px; margin: 2px 0 14px; border-radius: 14px; background: #f1f2f6; }
+.seg button { flex: 1; padding: 9px 6px; border-radius: 11px; font-weight: 700; font-size: 14px; color: var(--gris); }
+.seg button.on { background: #fff; color: var(--encre); box-shadow: 0 1px 4px rgba(0,0,0,.12); }
+#fil-box[hidden], #classement-box[hidden] { display: none; }
+.fil { list-style: none; margin: 0; padding: 0; }
+.fil .ev { display: grid; grid-template-columns: 40px 1fr; gap: 10px; padding: 12px 6px; border-bottom: 1px solid #eef0f4; }
+.fil .ev.neuf { background: #fff8d1; border-radius: 14px; }
+.fil .av { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: var(--encre); color: #fff; font-weight: 700; font-size: 14px; }
+.fil p { margin: 0; line-height: 1.4; }
+.fil a[data-open] { font-weight: 700; text-decoration: underline; text-decoration-color: var(--jaune); text-decoration-thickness: 3px; cursor: pointer; }
+.fil q { display: block; margin-top: 4px; color: var(--gris); font-style: italic; }
+.fil .pill { font-size: 12px; padding: 1px 7px; }
+.fil img { display: block; width: 100%; max-height: 220px; object-fit: cover; margin-top: 8px; border-radius: 14px; }
+.fil small { color: var(--gris); font-size: 12px; }
+.reacts { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+.reacts button { display: inline-flex; align-items: center; gap: 3px; height: 32px; padding: 0 10px; border-radius: 16px; background: #f1f2f6; font-size: 16px; }
+.reacts button.vide { opacity: .55; }
+.reacts button.on { background: #fff3b0; box-shadow: inset 0 0 0 2px var(--jaune); opacity: 1; }
+.reacts button span { font-size: 12px; font-weight: 800; color: var(--encre); }
+#tabbar button { position: relative; }
+.tab-badge { position: absolute; top: 4px; left: 50%; margin-left: 6px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--rouge); color: #fff; font-size: 11px; font-weight: 800; line-height: 18px; text-align: center; }
+.tab-badge[hidden] { display: none; }
+:root[data-theme="sombre"] .seg { background: #11131a; }
+:root[data-theme="sombre"] .seg button.on { background: #262b38; color: #eef0f6; }
+:root[data-theme="sombre"] .fil .ev { border-bottom-color: #262b38; }
+:root[data-theme="sombre"] .fil .ev.neuf { background: #2a2610; }
+:root[data-theme="sombre"] .fil .av { background: #eef0f6; color: #14161f; }
+:root[data-theme="sombre"] .reacts button { background: #262b38; }
+:root[data-theme="sombre"] .reacts button.on { background: #3a3410; }
+:root[data-theme="sombre"] .reacts button span { color: #eef0f6; }
