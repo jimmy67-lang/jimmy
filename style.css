@@ -37,7 +37,7 @@ h1, h2, h3 { margin: 0; letter-spacing: -.01em; }
   background: rgba(255,255,255,.92); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
   border-radius: 999px; box-shadow: var(--ombre-s);
 }
-.brand .logo { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--jaune); font-size: 19px; }
+.brand .logo { display: block; width: 36px; height: 36px; border-radius: 10px; }
 .brand b { display: block; font-weight: 800; font-size: 15px; line-height: 1.1; }
 .brand small { display: block; color: var(--gris); font-size: 12px; line-height: 1.1; }
 .avatar {
@@ -248,7 +248,7 @@ body.placing #sheet { transform: translateY(105%); }
 .splash { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; padding: 24px; background: radial-gradient(circle at 30% 20%, #fff3a6, var(--jaune) 55%, #ffbf00); }
 .splash[hidden] { display: none; }
 .splash-in { width: 100%; max-width: 360px; text-align: center; }
-.big-logo { display: grid; place-items: center; width: 104px; height: 104px; margin: 0 auto 18px; border-radius: 32px; background: #fff; font-size: 56px; box-shadow: var(--ombre); }
+.big-logo { display: block; width: 104px; height: 104px; margin: 0 auto 18px; border-radius: 24px; box-shadow: var(--ombre); }
 .splash h1 { font-size: 34px; font-weight: 800; }
 .splash p { margin: 8px 0 28px; font-size: 16px; color: #3a3500; }
 .error { color: #9b1c1c; font-weight: 600; font-size: 14px; }
