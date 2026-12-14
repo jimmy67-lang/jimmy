@@ -43,10 +43,18 @@ service cloud.firestore {
         && a.auteurUid == request.auth.uid;
     }
 
+    // L'auteur peut seulement remplacer le nom affiché (pour mettre son pseudo à la place de son vrai nom).
+    function changeJusteAuteur() {
+      return resource.data.auteurUid == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(["auteur"])
+        && texte(request.resource.data.auteur, 100);
+    }
+
     // ---------- Données ----------
     match /spots/{spotId} {
       allow read: if estUnPote();
       allow create: if estUnPote() && spotValide(request.resource.data);
+      allow update: if estUnPote() && changeJusteAuteur();
       allow delete: if estUnPote() && (resource.data.auteurUid == request.auth.uid || estAdmin());
     }
 
@@ -68,6 +76,7 @@ service cloud.firestore {
         && request.resource.data.data.matches("^data:image/jpeg;base64,[A-Za-z0-9+/=]+$")
         && texte(request.resource.data.auteur, 100)
         && request.resource.data.auteurUid == request.auth.uid;
+      allow update: if estUnPote() && changeJusteAuteur();
       allow delete: if estUnPote() && (resource.data.auteurUid == request.auth.uid || estAdmin());
     }
 
@@ -96,6 +105,29 @@ service cloud.firestore {
       allow delete: if estUnPote() && (resource.data.auteurUid == request.auth.uid || estAdmin());
     }
 
+    // ---------- Pseudos ----------
+    // Chaque pseudo est réservé (en minuscules) pour être unique.
+    match /pseudos/{cle} {
+      allow read: if estUnPote();
+      allow create: if estUnPote()
+        && cle.size() >= 3 && cle.size() <= 20
+        && request.resource.data.keys().hasOnly(["uid"])
+        && request.resource.data.uid == request.auth.uid;
+      allow delete: if estUnPote() && resource.data.uid == request.auth.uid;
+    }
+
+    // Le profil public d'un pote : juste son pseudo. Il doit avoir réservé ce pseudo à son nom.
+    match /profils/{uid} {
+      allow read: if estUnPote();
+      allow create, update: if estUnPote()
+        && uid == request.auth.uid
+        && request.resource.data.keys().hasOnly(["pseudo", "cle", "majLe"])
+        && request.resource.data.pseudo is string
+        && request.resource.data.pseudo.matches("^[A-Za-zÀ-ÖØ-öø-ÿ0-9_. -]{3,20}$")
+        && request.resource.data.cle == request.resource.data.pseudo.lower()
+        && getAfter(/databases/$(database)/documents/pseudos/$(request.resource.data.cle)).data.uid == request.auth.uid;
+    }
+
     // ---------- Invitations ----------
     // Seul l'admin crée, voit et annule les liens. Code long et aléatoire, valable 30 jours maximum.
     match /invitations/{code} {
@@ -108,8 +140,9 @@ service cloud.firestore {
     }
 
     // Un pote rejoint la bande en créant sa propre fiche, uniquement avec un lien valide et pas expiré.
+    // Fiche avec le vrai nom et l'adresse : seuls l'admin et le pote lui-même la voient.
     match /membres/{uid} {
-      allow read: if estUnPote();
+      allow read: if estAdmin() || (connecte() && uid == request.auth.uid);
       allow create: if connecte()
         && uid == request.auth.uid
         && request.resource.data.keys().hasOnly(["nom", "email", "photo", "invite", "rejointLe"])
