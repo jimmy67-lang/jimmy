@@ -98,15 +98,15 @@ let position = null;
 let selId = null;
 let urgenceId = null;
 const prefs = (() => { try { return JSON.parse(localStorage.getItem("spots-prefs")) || {}; } catch { return {}; } })();
-const filtres = { cats: new Set(prefs.cats || CATEGORIES.map((c) => c.id)), min: prefs.min || 0, aimes: !!prefs.aimes };
-const savePrefs = () => { try { localStorage.setItem("spots-prefs", JSON.stringify({ cats: [...filtres.cats], min: filtres.min, aimes: filtres.aimes, theme: prefs.theme || "auto" })); } catch {} };
+const filtres = { cats: new Set(prefs.cats || CATEGORIES.map((c) => c.id)), min: prefs.min || 0, aimes: !!prefs.aimes, wc: prefs.wc !== false };
+const savePrefs = () => { try { localStorage.setItem("spots-prefs", JSON.stringify({ cats: [...filtres.cats], min: filtres.min, aimes: filtres.aimes, wc: filtres.wc, theme: prefs.theme || "auto" })); } catch {} };
 
 // ---------- Carte ----------
 const map = L.map("map", { zoomControl: false, attributionControl: true, maxZoom: 19 }).setView(STRASBOURG, 14);
 L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
   maxZoom: 19,
   className: "tuiles",
-  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · Toilettes : Eurométropole de Strasbourg, OSM',
 }).addTo(map);
 const markers = new Map();
 let meMarker = null, meCircle = null;
@@ -633,9 +633,11 @@ function renderChips() {
   const c = $("#chips");
   const tout = filtres.cats.size === CATEGORIES.length;
   c.innerHTML =
+    `<button class="chip wc${filtres.wc ? " on" : ""}" data-wc>🚻 Toilettes publiques</button>` +
     `<button class="chip note${filtres.aimes ? " on" : ""}" data-aimes>${filtres.aimes ? "❤️" : "🤍"} Aimés</button>` +
     `<button class="chip note${filtres.min ? " on" : ""}" data-note>★ ${filtres.min ? filtres.min + (filtres.min < 5 ? "+" : "") : "Toutes notes"}</button>` +
     CATEGORIES.map((x) => `<button class="chip${!tout && filtres.cats.has(x.id) ? " on" : ""}" data-cat="${x.id}">${x.emoji} ${esc(x.label)}</button>`).join("");
+  c.querySelector("[data-wc]").onclick = () => { filtres.wc = !filtres.wc; savePrefs(); renderChips(); afficherToilettes(); };
   c.querySelector("[data-aimes]").onclick = () => { filtres.aimes = !filtres.aimes; savePrefs(); renderChips(); render(); };
   c.querySelector("[data-note]").onclick = () => {
     filtres.min = NOTES_MIN[(NOTES_MIN.indexOf(filtres.min) + 1) % NOTES_MIN.length];
@@ -650,6 +652,42 @@ function renderChips() {
   }));
 }
 renderChips();
+
+// ---------- Toilettes publiques (données ouvertes, fichier statique) ----------
+// Sources : Eurométropole de Strasbourg (accès gratuit) et OpenStreetMap. Mise à jour : outils/maj_toilettes.py
+let toilettes = [];
+const coucheWC = L.layerGroup();
+const PRIX = {
+  gratuit: { badge: "0€", cls: "gratuit", txt: "Gratuit", emoji: "✅" },
+  payant: { badge: "€", cls: "payant", txt: "Payant", emoji: "💶" },
+  inconnu: { badge: "?", cls: "inconnu", txt: "Prix non renseigné", emoji: "❔" },
+};
+const prixOf = (t) => (t.payant === true ? PRIX.payant : t.payant === false ? PRIX.gratuit : PRIX.inconnu);
+const wcIcon = (t) => L.divIcon({
+  className: "wc-mk",
+  html: `<div class="wc-ico">WC</div><span class="wc-prix ${prixOf(t).cls}">${prixOf(t).badge}</span>`,
+  iconSize: [30, 30], iconAnchor: [15, 15], popupAnchor: [0, -14],
+});
+function popupWC(t) {
+  const p = prixOf(t);
+  const d = position ? distance(position, t) : null;
+  return `<div class="wc-pop">
+    <b>🚻 ${esc(t.nom)}</b>
+    <div class="wc-tags"><span class="wc-prix-txt ${p.cls}">${p.emoji} ${p.txt}</span>${t.pmr ? '<span>♿ Accessible</span>' : ""}${t.horaires ? `<span>🕒 ${esc(t.horaires)}</span>` : ""}</div>
+    ${t.adresse ? `<small>${esc(t.adresse)}</small>` : ""}
+    ${d != null ? `<small>${distTxt(d)} · ${marche(d)}</small>` : ""}
+    <a class="btn dark petit" href="${esc(lienItineraire(t))}" target="_blank" rel="noopener">🧭 Y aller</a>
+    <small class="wc-src">Toilettes publiques · ${t.source === "osm" ? "OpenStreetMap" : "Eurométropole de Strasbourg"}</small>
+  </div>`;
+}
+function afficherToilettes() {
+  coucheWC.clearLayers();
+  if (!filtres.wc) { map.removeLayer(coucheWC); return; }
+  for (const t of toilettes) L.marker([t.lat, t.lng], { icon: wcIcon(t), zIndexOffset: -500, keyboard: false })
+    .bindPopup(() => popupWC(t), { className: "wc-popup", maxWidth: 260, autoPanPaddingTopLeft: [12, 96], autoPanPaddingBottomRight: [12, 24] }).addTo(coucheWC);
+  coucheWC.addTo(map);
+}
+fetch("toilettes.json").then((r) => r.json()).then((d) => { toilettes = d.toilettes || []; afficherToilettes(); }).catch(() => {});
 
 // ---------- Géolocalisation ----------
 let watchId = null, centrer = false;
