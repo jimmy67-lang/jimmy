@@ -423,3 +423,8 @@ body.placing #sheet { transform: translateY(105%); }
 :root[data-theme="sombre"] .mois { background: linear-gradient(120deg, #ffe766, #ffc400); }
 :root[data-theme="sombre"] .mois .trophee { background: #fff8d1; }
 :root[data-theme="sombre"] .mois small { color: #5a4a00; }
+
+/* Aide à l'installation */
+.install-steps { margin: 4px 0 16px; padding-left: 22px; display: grid; gap: 10px; line-height: 1.45; }
+.install-steps li::marker { font-weight: 800; color: var(--encre); }
+:root[data-theme="sombre"] .install-steps li::marker { color: var(--jaune); }
