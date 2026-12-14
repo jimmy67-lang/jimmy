@@ -541,6 +541,6 @@ input, textarea, select { font-size: 16px !important; }
 :root[data-theme="sombre"] #tabbar span.ini { background: #eef0f6; color: #14161f; }
 :root[data-theme="sombre"] .moi-list button { background: #232836; }
 :root[data-theme="sombre"] .sticky-actions { border-top-color: #262b38; }
-:root[data-theme="sombre"] .fab.add-fab { background: var(--jaune); color: #14161f; }
+#fab-add, :root[data-theme="sombre"] #fab-add { background: var(--jaune); color: #14161f; font-size: 30px; font-weight: 800; box-shadow: 0 6px 18px rgba(0,0,0,.35), 0 0 0 3px rgba(20,22,31,.9); }
 
 .leaflet-bottom { bottom: var(--tab); }
