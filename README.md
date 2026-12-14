@@ -10,7 +10,7 @@ Carte privée des meilleurs spots de Strasbourg, pour Jimmy et ses potes.
 - Chacun peut supprimer ses propres spots
 - **V2** : bouton « Me localiser », spot le plus proche et mieux noté à moins de 500 m, « Ajouter ici »
 - **V2** : chaque pote peut noter et commenter un spot, la carte affiche la moyenne
-- **V2** : types de spots (bar, nature, toilettes, urgence, autre) et filtres par type et note minimum
+- **V2** : types de spots (bar, nature, toilettes, ruelle, impasse, pleine rue, urgence, autre) et filtres par type et note minimum
 - **V2** : installable sur téléphone (icône sur l'écran d'accueil, plein écran)
 
 Tout est gratuit : site statique sur GitHub Pages, données sur le plan gratuit de Firebase.

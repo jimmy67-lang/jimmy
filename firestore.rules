@@ -17,7 +17,7 @@ service cloud.firestore {
     function spotValide(s) {
       return s.keys().hasOnly(["nom", "categorie", "note", "commentaire", "lat", "lng", "auteur", "auteurUid", "creeLe"])
         && texte(s.nom, 80) && s.nom.size() > 0
-        && (!("categorie" in s) || s.categorie in ["bar", "nature", "toilettes", "urgence", "autre"])
+        && (!("categorie" in s) || s.categorie in ["bar", "nature", "toilettes", "ruelle", "impasse", "rue", "urgence", "autre"])
         && note(s.note)
         && texte(s.commentaire, 500)
         && s.lat is number && s.lng is number

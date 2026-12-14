@@ -8,6 +8,9 @@ const CATEGORIES = [
   { id: "bar", label: "Bar / resto", emoji: "🍺" },
   { id: "nature", label: "Nature", emoji: "🌳" },
   { id: "toilettes", label: "Toilettes", emoji: "🚻" },
+  { id: "ruelle", label: "Ruelle", emoji: "🧱" },
+  { id: "impasse", label: "Impasse", emoji: "🚧" },
+  { id: "rue", label: "Pleine rue", emoji: "🏙️" },
   { id: "urgence", label: "Urgence", emoji: "🚨" },
   { id: "autre", label: "Autre", emoji: "💧" },
 ];
