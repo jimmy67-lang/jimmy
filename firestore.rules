@@ -56,6 +56,21 @@ service cloud.firestore {
       allow delete: if estUnPote() && (resource.data.auteurUid == request.auth.uid || estAdmin());
     }
 
+    // Photos compressées (JPEG en texte, moins de 400 Ko), rattachées à un spot existant.
+    match /photos/{photoId} {
+      allow read: if estUnPote();
+      allow create: if estUnPote()
+        && request.resource.data.keys().hasOnly(["spotId", "data", "auteur", "auteurUid", "creeLe"])
+        && request.resource.data.spotId is string
+        && exists(/databases/$(database)/documents/spots/$(request.resource.data.spotId))
+        && request.resource.data.data is string
+        && request.resource.data.data.size() < 400000
+        && request.resource.data.data.matches("^data:image/jpeg;base64,[A-Za-z0-9+/=]+$")
+        && texte(request.resource.data.auteur, 100)
+        && request.resource.data.auteurUid == request.auth.uid;
+      allow delete: if estUnPote() && (resource.data.auteurUid == request.auth.uid || estAdmin());
+    }
+
     // ---------- Invitations ----------
     // Seul l'admin crée, voit et annule les liens. Code long et aléatoire, valable 30 jours maximum.
     match /invitations/{code} {

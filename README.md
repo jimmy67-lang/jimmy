@@ -12,6 +12,7 @@ Carte privée des meilleurs spots de Strasbourg, pour Jimmy et ses potes.
 - **V2** : chaque pote peut noter et commenter un spot, la carte affiche la moyenne
 - **V2** : types de spots (bar, nature, toilettes, ruelle, impasse, pleine rue, urgence, autre) et filtres par type et note minimum
 - **V3** : nouveau design pensé pour le téléphone (carte plein écran, panneau qui glisse, fiches de spot, viseur pour placer un spot)
+- **V3** : photos des spots (compressées automatiquement, stockées gratuitement dans Firestore)
 - **V3** : infos pratiques par spot (éclairé, discret, 24h/24, caméras)
 - **V3** : mode urgence 🚨 qui trouve le meilleur spot proche et trace le chemin
 - **V3** : spot du mois et classement des potes avec badges

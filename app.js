@@ -44,6 +44,28 @@ function lienItineraire(s) {
     : `https://www.google.com/maps/dir/?api=1&destination=${s.lat},${s.lng}&travelmode=walking&dir_action=navigate`;
 }
 
+// Réduit une photo (max 1280 px, JPEG) pour qu'elle tienne dans Firestore (< 300 Ko).
+async function compresser(file) {
+  const img = await new Promise((res, rej) => {
+    const i = new Image();
+    i.onload = () => res(i); i.onerror = () => rej(new Error("Image illisible"));
+    i.src = URL.createObjectURL(file);
+  });
+  let max = 1280, q = 0.72, data;
+  for (let essai = 0; essai < 6; essai++) {
+    const r = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement("canvas");
+    c.width = Math.round(img.naturalWidth * r); c.height = Math.round(img.naturalHeight * r);
+    c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+    data = c.toDataURL("image/jpeg", q);
+    if (data.length < 300000) break;
+    max *= 0.8; q = Math.max(0.5, q - 0.06);
+  }
+  URL.revokeObjectURL(img.src);
+  if (data.length >= 390000) throw new Error("Photo trop lourde");
+  return data;
+}
+
 function distance(a, b) {
   const R = 6371000, rad = Math.PI / 180;
   const dLat = (b.lat - a.lat) * rad, dLng = (b.lng - a.lng) * rad;
@@ -96,13 +118,28 @@ if (DEMO) {
   const read = (k) => { try { return JSON.parse(localStorage.getItem(k) || "[]"); } catch { return []; } };
   const write = (k, v) => localStorage.setItem(k, JSON.stringify(v));
   let cbS = () => {}, cbA = () => {};
+  const photoCbs = new Set();
   const emit = () => { cbS(read("spots-demo")); cbA(read("avis-demo")); invitations = read("invit-demo"); membres = read("membres-demo"); renderPotes(); };
   user = { uid: "demo", displayName: "Mode démo", email: "demo@exemple.fr" };
   isAdmin = true;
   store = {
     watch(s, a) { cbS = s; cbA = a; emit(); },
-    async addSpot(spot) { write("spots-demo", [...read("spots-demo"), { ...spot, id: crypto.randomUUID(), creeLe: Date.now() }]); emit(); },
-    async removeSpot(id) { write("spots-demo", read("spots-demo").filter((s) => s.id !== id)); emit(); },
+    async addSpot(spot) { const id = crypto.randomUUID(); write("spots-demo", [...read("spots-demo"), { ...spot, id, creeLe: Date.now() }]); emit(); return id; },
+    async removeSpot(id) {
+      write("spots-demo", read("spots-demo").filter((s) => s.id !== id));
+      write("photos-demo", read("photos-demo").filter((x) => x.spotId !== id));
+      emit(); photoCbs.forEach((cb) => cb());
+    },
+    watchPhotos(spotId, cb) {
+      const f = () => cb(read("photos-demo").filter((x) => x.spotId === spotId));
+      photoCbs.add(f); f();
+      return () => photoCbs.delete(f);
+    },
+    async addPhoto(spotId, data) {
+      write("photos-demo", [...read("photos-demo"), { id: crypto.randomUUID(), spotId, data, auteur: user.displayName, auteurUid: user.uid, creeLe: Date.now() }]);
+      photoCbs.forEach((cb) => cb());
+    },
+    async removePhoto(id) { write("photos-demo", read("photos-demo").filter((x) => x.id !== id)); photoCbs.forEach((cb) => cb()); },
     async setAvis(spotId, data) {
       const id = `${spotId}_${user.uid}`;
       write("avis-demo", [...read("avis-demo").filter((x) => x.id !== id), { ...data, id, spotId, auteurUid: user.uid, creeLe: Date.now() }]);
@@ -119,7 +156,7 @@ if (DEMO) {
 } else {
   const { initializeApp } = await import(`${SDK}/firebase-app.js`);
   const { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged } = await import(`${SDK}/firebase-auth.js`);
-  const { getFirestore, collection, addDoc, deleteDoc, setDoc, doc, onSnapshot, serverTimestamp, Timestamp } = await import(`${SDK}/firebase-firestore.js`);
+  const { getFirestore, collection, addDoc, deleteDoc, setDoc, doc, onSnapshot, serverTimestamp, Timestamp, query, where, getDocs } = await import(`${SDK}/firebase-firestore.js`);
 
   const app = initializeApp(firebaseConfig);
   const auth = getAuth(app);
@@ -144,8 +181,16 @@ if (DEMO) {
         (snap) => { isAdmin = true; invitations = toList(snap); renderUser(); renderPotes(); },
         () => { isAdmin = false; renderUser(); }));
     },
-    addSpot: (spot) => addDoc(collection(db, "spots"), { ...spot, creeLe: serverTimestamp() }),
-    removeSpot: (id) => deleteDoc(doc(db, "spots", id)),
+    addSpot: async (spot) => (await addDoc(collection(db, "spots"), { ...spot, creeLe: serverTimestamp() })).id,
+    async removeSpot(id) {
+      // Supprimer aussi les photos du spot (celles qu'on a le droit de supprimer).
+      const ph = await getDocs(query(collection(db, "photos"), where("spotId", "==", id))).catch(() => null);
+      await Promise.allSettled((ph?.docs || []).map((d) => deleteDoc(d.ref)));
+      await deleteDoc(doc(db, "spots", id));
+    },
+    watchPhotos: (spotId, cb) => onSnapshot(query(collection(db, "photos"), where("spotId", "==", spotId)), (snap) => cb(toList(snap)), () => cb([])),
+    addPhoto: (spotId, data) => addDoc(collection(db, "photos"), { spotId, data, auteur: user.displayName || user.email || "Anonyme", auteurUid: user.uid, creeLe: serverTimestamp() }),
+    removePhoto: (id) => deleteDoc(doc(db, "photos", id)),
     setAvis: (spotId, data) => setDoc(doc(db, "avis", `${spotId}_${user.uid}`), { ...data, spotId, auteurUid: user.uid, creeLe: serverTimestamp() }),
     removeAvis: (spotId) => deleteDoc(doc(db, "avis", `${spotId}_${user.uid}`)),
     createInvitation: (code, expire) => setDoc(doc(db, "invitations", code), { creeLe: serverTimestamp(), expire: Timestamp.fromMillis(expire), creePar: user.uid }),
@@ -275,7 +320,7 @@ function setSheet(state) {
   grab.addEventListener("pointerup", end);
   grab.addEventListener("pointercancel", end);
 })();
-$("#view-list").addEventListener("scroll", (e) => { if (e.target.scrollTop > 30 && !sheet.classList.contains("full")) setSheet("full"); }, { passive: true });
+for (const v of ["#view-list", "#view-detail"]) $(v).addEventListener("scroll", (e) => { if (e.target.scrollTop > 30 && !sheet.classList.contains("full")) setSheet("full"); }, { passive: true });
 map.on("click", () => { if (selId) fermerDetail(); else if (!sheet.classList.contains("min")) setSheet("min"); });
 map.on("dragstart", () => { if (sheet.classList.contains("full")) setSheet("peek"); });
 
@@ -363,6 +408,7 @@ function ouvrirDetail(id, centrer) {
 }
 function fermerDetail() {
   selId = null;
+  arreterPhotos();
   finUrgence();
   $("#view-detail").hidden = true;
   $("#view-list").hidden = false;
@@ -403,6 +449,11 @@ function renderDetail() {
         : `<button class="btn primary" id="btn-rate">${monAvis ? "✏️ Mon avis" : "⭐ Noter"}</button>`}
       ${!mine && isAdmin ? `<button class="btn link danger full" id="btn-del">Supprimer ce spot (admin)</button>` : ""}
     </div>
+    <div class="photos">
+      <div class="photos-head"><h3>Photos</h3>
+        <label class="btn ghost petit">📷 Ajouter<input type="file" accept="image/*" id="photo-input" hidden></label></div>
+      <div class="galerie" id="galerie"><span class="vide">Chargement…</span></div>
+    </div>
     <div class="avis-list">
       <h3>Avis</h3>
       ${tous.map((a) => `<div class="avis-item">
@@ -413,6 +464,14 @@ function renderDetail() {
         </div>`).join("")}
     </div>`;
   $("#btn-back").onclick = fermerDetail;
+  suivrePhotos(s.id);
+  $("#photo-input").onchange = async (e) => {
+    const f = e.target.files[0]; e.target.value = "";
+    if (!f) return;
+    toast("Envoi de la photo…");
+    try { await store.addPhoto(s.id, await compresser(f)); toast("Photo ajoutée 📸"); }
+    catch (err) { toast("Photo impossible : " + err.message); }
+  };
   $("#btn-urg-stop")?.addEventListener("click", stopDecompte);
   $("#btn-urg-go")?.addEventListener("click", () => lancerItineraire(s));
   $("#btn-rate")?.addEventListener("click", () => ouvrirAvis(s.id));
@@ -515,6 +574,21 @@ infosPick.querySelectorAll("button").forEach((b) => (b.onclick = () => {
   b.classList.toggle("on", infosChoisies.has(id));
 }));
 const resetInfos = () => { infosChoisies.clear(); infosPick.querySelectorAll("button").forEach((b) => b.classList.remove("on")); };
+let photoAjout = null;
+$("#spot-photo").onchange = async (e) => {
+  const f = e.target.files[0];
+  if (!f) return;
+  try {
+    photoAjout = await compresser(f);
+    $("#spot-photo-apercu").src = photoAjout;
+    $("#spot-photo-apercu").hidden = false;
+    $("#spot-photo-label").textContent = "📷 Changer la photo";
+  } catch (err) { toast(err.message); }
+};
+function resetPhotoAjout() {
+  photoAjout = null; $("#spot-photo").value = "";
+  $("#spot-photo-apercu").hidden = true; $("#spot-photo-label").textContent = "📷 Ajouter une photo";
+}
 let pending = null;
 
 // Étape 1 : placer le spot avec le viseur au centre de la carte.
@@ -540,6 +614,7 @@ $("#btn-place-ok").onclick = () => {
   spotStars.set(3);
   setCat("autre");
   resetInfos();
+  resetPhotoAjout();
   spotDialog.showModal();
   setTimeout(() => spotForm.nom.focus(), 50);
 };
@@ -561,7 +636,12 @@ spotForm.onsubmit = async (e) => {
   };
   spotDialog.close();
   pending = null;
-  try { await store.addSpot(spot); toast("Spot ajouté 🎉"); }
+  const photo = photoAjout;
+  try {
+    const id = await store.addSpot(spot);
+    if (photo) { try { await store.addPhoto(id, photo); } catch { toast("Spot ajouté, mais la photo n'est pas passée"); return; } }
+    toast("Spot ajouté 🎉");
+  }
   catch (err) { toast("Impossible d'ajouter le spot : " + err.message); }
 };
 
@@ -652,6 +732,46 @@ function renderClassement(all) {
       <h3 class="badges-titre">Les badges</h3>
       <ul class="badges-liste">${BADGES.map((b) => `<li><span>${b.emoji}</span>${esc(b.label)}</li>`).join("")}</ul>`;
 }
+
+// ---------- Photos ----------
+let photosSpot = null, photosUnsub = null, photos = [];
+function suivrePhotos(spotId) {
+  if (photosSpot !== spotId) {
+    photosUnsub?.(); photos = []; photosSpot = spotId;
+    photosUnsub = store.watchPhotos(spotId, (list) => { photos = list.sort((a, b) => (b.creeLe || 0) - (a.creeLe || 0)); renderGalerie(); });
+  }
+  renderGalerie();
+}
+function arreterPhotos() { photosUnsub?.(); photosUnsub = null; photosSpot = null; photos = []; }
+function renderGalerie() {
+  const g = document.getElementById("galerie");
+  if (!g) return;
+  g.innerHTML = photos.length
+    ? photos.map((p, i) => `<button class="vignette" data-i="${i}"><img src="${esc(p.data)}" alt="Photo de ${esc(p.auteur)}" loading="lazy"></button>`).join("")
+    : '<span class="vide">Pas encore de photo. Sois le premier !</span>';
+  g.querySelectorAll(".vignette").forEach((b) => (b.onclick = () => voirPhoto(+b.dataset.i)));
+}
+const visionneuse = $("#photo-dialog");
+let photoIdx = 0;
+function voirPhoto(i) {
+  photoIdx = (i + photos.length) % photos.length;
+  const p = photos[photoIdx];
+  $("#photo-grande").src = p.data;
+  $("#photo-legende").textContent = `${p.auteur}${p.creeLe ? " · " + date(p.creeLe) : ""}`;
+  $("#btn-photo-del").hidden = !(user && (p.auteurUid === user.uid || isAdmin));
+  $("#photo-prev").hidden = $("#photo-next").hidden = photos.length < 2;
+  if (!visionneuse.open) visionneuse.showModal();
+}
+$("#photo-prev").onclick = () => voirPhoto(photoIdx - 1);
+$("#photo-next").onclick = () => voirPhoto(photoIdx + 1);
+$("#photo-close").onclick = () => visionneuse.close();
+visionneuse.addEventListener("click", (e) => { if (e.target === visionneuse) visionneuse.close(); });
+$("#btn-photo-del").onclick = async () => {
+  const p = photos[photoIdx];
+  visionneuse.close();
+  if (!(await confirmer("Supprimer cette photo ?", "Elle disparaîtra pour tous les potes."))) return;
+  try { await store.removePhoto(p.id); toast("Photo supprimée"); } catch (err) { toast(err.message); }
+};
 
 // ---------- Mode urgence ----------
 let urgenceLigne = null;

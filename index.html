@@ -109,6 +109,10 @@
       <label class="field">Commentaire <small>(facultatif)</small>
         <textarea name="commentaire" maxlength="500" rows="2" placeholder="Discret ? Éclairé ? Odeur ?"></textarea>
       </label>
+      <div class="field">Photo <small>(facultatif)</small>
+        <label class="photo-pick"><span id="spot-photo-label">📷 Ajouter une photo</span><input type="file" accept="image/*" id="spot-photo" hidden></label>
+        <img id="spot-photo-apercu" class="apercu" alt="" hidden>
+      </div>
       <div class="row">
         <button type="button" class="btn ghost" data-close>Annuler</button>
         <button type="submit" class="btn primary">Ajouter le spot</button>
@@ -149,6 +153,14 @@
     </div>
     <div id="potes-list"></div>
     <div class="row" style="margin-top:14px"><button class="btn ghost" data-close>Fermer</button></div>
+  </dialog>
+
+  <dialog id="photo-dialog" class="visionneuse">
+    <button class="vis-btn" id="photo-close" aria-label="Fermer">✕</button>
+    <img id="photo-grande" alt="Photo du spot">
+    <button class="vis-btn nav" id="photo-prev" aria-label="Photo précédente">‹</button>
+    <button class="vis-btn nav" id="photo-next" aria-label="Photo suivante">›</button>
+    <div class="vis-bas"><span id="photo-legende"></span><button class="btn link danger" id="btn-photo-del">Supprimer</button></div>
   </dialog>
 
   <dialog id="confirm-dialog" class="sheet-dialog">
