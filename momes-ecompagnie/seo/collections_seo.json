@@ -1,0 +1,76 @@
+{
+  "accueil": {
+    "seo_title": "Jouets en bois écologiques et éthiques – Strasbourg",
+    "seo_description": "Jouets en bois, jeux coopératifs et matériel créatif naturel, inspirés de Steiner-Waldorf et Montessori. Boutique à Strasbourg et vente en ligne.",
+    "h1": "Des jouets en bois écologiques et éthiques, choisis à Strasbourg"
+  },
+  "collections": {
+    "eveil-bebe": {
+      "titre": "Éveil bébé",
+      "seo_title": "Jouets d'éveil bébé en bois naturel et bio",
+      "seo_description": "Hochets, mobiles, portiques et doudous bio pour l'éveil de bébé dès la naissance. Bois naturel, peintures sans danger, marques Grimm's, Goki, Erzi.",
+      "description": "<p>Les premiers jouets comptent : ils passent de la main à la bouche. Nous avons choisi des <strong>jouets d'éveil en bois naturel</strong>, des doudous en coton bio et des hochets aux finitions sans danger pour accompagner bébé dès la naissance.</p><p>Hochets, mobiles, portiques d'éveil, jouets à empiler, à faire rouler ou à manipuler : chaque objet est pensé pour éveiller les sens en douceur, dans l'esprit des pédagogies Montessori et Steiner-Waldorf.</p>"
+    },
+    "jouer-et-imaginer": {
+      "titre": "Jouer et imaginer",
+      "seo_title": "Jouets en bois : imitation, construction, véhicules",
+      "seo_description": "Dînette, établi, déguisements, jeux de construction et véhicules en bois : des jouets durables pour le jeu libre et l'imaginaire des enfants.",
+      "description": "<p>Cuisine et dînette, établi et outils, marionnettes, déguisements, circuits à billes, véhicules et jeux de construction : des <strong>jouets en bois durables</strong> qui laissent toute la place à l'imagination.</p><p>Des jouets ouverts, sans piles ni écrans, qu'on se transmet d'un enfant à l'autre.</p>"
+    },
+    "petits-mondes": {
+      "titre": "Petits mondes",
+      "seo_title": "Figurines en bois, maisons de poupée et petits mondes",
+      "seo_description": "Figurines Ostheimer, animaux en bois, château, ferme et maison de lutins : de petits mondes pour inventer des histoires sans fin.",
+      "description": "<p>Animaux de la ferme et de la forêt, personnages de contes, château, maison de poupée et lutins : nos <strong>figurines en bois</strong> sculptées et peintes à la main invitent les enfants à créer leurs propres histoires.</p><p>Des marques reconnues comme Ostheimer, Grimm's ou Holztiger, pour des jouets qui durent des années.</p>"
+    },
+    "jeux-de-societe": {
+      "titre": "Jeux de société",
+      "seo_title": "Jeux de société coopératifs pour enfants et famille",
+      "seo_description": "Jeux de société coopératifs et éducatifs dès 3 ans : on gagne ensemble ! Bioviva, Kraul, Opla… Choisis par âge dans notre boutique de Strasbourg.",
+      "description": "<p>Ici, on joue ensemble plutôt que les uns contre les autres : nous privilégions les <strong>jeux de société coopératifs</strong> et les jeux nature, pour partager de bons moments en famille.</p><p>Jeux dès 3, 5, 7 ou 9 ans, jeux de cartes, d'adresse ou de connaissances : utilisez le filtre par âge pour trouver le bon jeu.</p>"
+    },
+    "creer": {
+      "titre": "Créer",
+      "seo_title": "Loisirs créatifs naturels : cire, laine, peinture",
+      "seo_description": "Crayons et blocs de cire Stockmar, peinture végétale, laine cardée, feutrine et pâte à modeler écologique : du matériel créatif naturel pour enfants.",
+      "description": "<p>Blocs et crayons de cire d'abeille, aquarelle, pâte à modeler écologique, laine cardée, feutrine, tissage et kits créatifs : du <strong>matériel créatif naturel</strong>, sans solvant, pour dessiner, modeler et fabriquer de ses mains.</p><p>Le matériel utilisé dans les écoles Steiner-Waldorf, en vente pour la maison.</p>"
+    },
+    "apprendre": {
+      "titre": "Apprendre",
+      "seo_title": "Jeux éducatifs Montessori : lire, compter, sciences",
+      "seo_description": "Puzzles, mandalas, jeux pour apprendre à lire, compter et découvrir les sciences : des jeux éducatifs en bois inspirés de Montessori.",
+      "description": "<p>Apprendre en manipulant : puzzles en bois, mandalas, jeux de lettres et de chiffres, loupes, boussoles et coffrets de sciences. Nos <strong>jeux éducatifs</strong> s'inspirent de la pédagogie Montessori pour donner envie de découvrir.</p>"
+    },
+    "table-de-saison": {
+      "titre": "Table de saison",
+      "seo_title": "Table de saison Waldorf : décor, personnages, bougies",
+      "seo_description": "Tout pour votre table de saison Steiner-Waldorf : personnages en feutrine, décors, bougies en cire d'abeille, crèche et calendrier de l'Avent.",
+      "description": "<p>La <strong>table de saison</strong> suit le rythme de l'année : printemps, été, automne et Saint-Martin, hiver et Noël. Nous proposons des personnages en feutrine et en laine, des décors, des statuettes, des cartes de Célia Portail et des bougies en cire d'abeille.</p>"
+    },
+    "livres": {
+      "titre": "Livres",
+      "seo_title": "Livres pour enfants et parents : contes, nature",
+      "seo_description": "Albums illustrés, contes, livres nature et livres pour les parents sur les pédagogies alternatives, de 0 à 10 ans et plus.",
+      "description": "<p>Albums pour les tout-petits, contes et histoires des saisons, livres d'activités et ouvrages pour les parents sur les <strong>pédagogies Steiner-Waldorf et Montessori</strong>, classés par âge.</p>"
+    },
+    "eco-famille": {
+      "titre": "Éco-famille",
+      "seo_title": "Produits éco-responsables pour la famille",
+      "seo_description": "Chaussons en cuir souple, hygiène lavable, soin du linge et confort au naturel : des produits durables pour toute la famille.",
+      "description": "<p>Des produits durables pour le quotidien : <strong>chaussons en cuir souple</strong> pour les premiers pas, hygiène lavable, soin du linge écologique et confort naturel.</p>"
+    },
+    "age-0-1-an": {"titre": "Dès la naissance", "seo_title": "Jouets en bois pour bébé de 0 à 1 an", "seo_description": "Nos jouets d'éveil pour bébé de 0 à 1 an : hochets, anneaux de dentition, mobiles et doudous en matières naturelles et sans danger."},
+    "age-1-an-plus": {"titre": "Dès 1 an", "seo_title": "Jouets en bois pour enfant de 1 an", "seo_description": "Idées de jouets pour un enfant de 1 an : jouets à empiler, à tirer, à pousser, premiers puzzles et instruments, en bois naturel."},
+    "age-2-ans-plus": {"titre": "Dès 2 ans", "seo_title": "Jouets en bois pour enfant de 2 ans", "seo_description": "Jouets pour un enfant de 2 ans : dînette, véhicules en bois, puzzles, jeux de construction et premiers jeux d'imitation."},
+    "age-3-ans-plus": {"titre": "Dès 3 ans", "seo_title": "Jouets et jeux pour enfant de 3 ans", "seo_description": "Idées cadeaux pour 3 ans : figurines, déguisements, premiers jeux de société coopératifs et matériel créatif naturel."},
+    "age-4-ans-plus": {"titre": "Dès 4 ans", "seo_title": "Jouets et jeux pour enfant de 4 ans", "seo_description": "Idées cadeaux pour 4 ans : jeux coopératifs, petits mondes en bois, loisirs créatifs et jeux d'adresse durables."},
+    "age-6-ans-plus": {"titre": "Dès 6 ans", "seo_title": "Jeux et jouets pour enfant de 6 ans", "seo_description": "Idées cadeaux pour 6 ans : jeux de société, kits créatifs, jeux de sciences et jeux de plein air éthiques."},
+    "age-8-ans-plus": {"titre": "Dès 8 ans", "seo_title": "Jeux et loisirs créatifs pour enfant de 8 ans", "seo_description": "Idées cadeaux pour 8 ans : jeux de stratégie et de connaissances, coffrets de sciences, tricot, tissage et bricolage."},
+    "age-10-ans-plus": {"titre": "Dès 10 ans", "seo_title": "Jeux et cadeaux pour enfant de 10 ans et plus", "seo_description": "Idées cadeaux dès 10 ans : jeux de société, casse-têtes, sciences, livres et loisirs créatifs naturels."}
+  },
+  "pages": {
+    "notre-demarche": {"seo_title": "Notre démarche : jouets éthiques et pédagogies douces", "seo_description": "Pourquoi nous choisissons le bois, les matières naturelles et des fabricants engagés, dans l'esprit Steiner-Waldorf et Montessori."},
+    "boutique-strasbourg": {"seo_title": "Magasin de jouets en bois à Strasbourg", "seo_description": "Venez nous voir au 10 rue Lothaire, 67200 Strasbourg : jouets en bois, jeux et matériel créatif. Horaires, accès et retrait des commandes en boutique."},
+    "contact": {"seo_title": "Contact – Mômes ECO'mpagnie Strasbourg", "seo_description": "Une question sur un jouet, une commande ou un conseil cadeau ? Appelez le 06 49 20 93 01 ou écrivez-nous, nous répondons rapidement."}
+  }
+}

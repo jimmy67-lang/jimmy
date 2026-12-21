@@ -1,0 +1,22 @@
+{
+  "produits": 1012,
+  "lignes_csv": 2410,
+  "avant": {
+    "titres_trop_longs": 549,
+    "titres_en_double": 101,
+    "descriptions_trop_longues": 118,
+    "descriptions_trop_courtes": 16,
+    "descriptions_en_double": 154
+  },
+  "apres": {
+    "titres_trop_longs": 0,
+    "titres_en_double": 0,
+    "descriptions_trop_longues": 0,
+    "descriptions_trop_courtes": 0,
+    "descriptions_en_double": 0
+  },
+  "produits_epuises_gardes_en_ligne": 303,
+  "redirections": 1389,
+  "fiches_a_completer": 174,
+  "images_avec_alt": 2112
+}
