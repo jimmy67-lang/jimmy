@@ -66,6 +66,12 @@ rupt = [r for r in seo if r["Variant Price"] and r["Variant Inventory Tracker"] 
 test("produits épuisés suivis en stock à 0 et non commandables",
      all(r["Variant Inventory Qty"] == "0" and r["Variant Inventory Policy"] == "deny" for r in rupt) and len(rupt) >= 303, str(len(rupt)))
 
+a_comp = list(csv.DictReader(open(BASE / "seo/a_completer.csv", encoding="utf-8-sig"), delimiter=";"))
+par_h = {r["Handle"]: r for r in prods}
+courts = [a["handle"] for a in a_comp if a["texte_enrichi"] == "oui"
+          and len(re.sub(r"<[^>]+>", " ", re.sub(r"<ul>.*</ul>", "", par_h[a["handle"]]["Body (HTML)"], flags=re.S)).strip()) < 250]
+test("fiches enrichies : au moins 250 caractères de texte", not courts and len(a_comp) >= 170, str(courts[:5]))
+
 # ---------- redirections
 red = lire(BASE / "seo/redirections_shopify.csv")
 de = [r["Redirect from"] for r in red]

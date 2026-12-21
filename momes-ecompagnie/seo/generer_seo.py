@@ -83,6 +83,8 @@ def propre(s):
     s = re.sub(r"\s+([,.])", r"\1", s)
     s = re.sub(r",(?=\S)", ", ", s)
     s = re.sub(r"(?<!\.)\.\.(?!\.)", ".", s)
+    s = re.sub(r"(?<=[a-zéèà])\.(?=[A-ZÉÈ][a-zéè])", ". ", s)
+    s = re.sub(r"(?<=[a-zéèà])\. ?dès ", ". Dès ", s)
     return s
 
 
@@ -230,21 +232,117 @@ for h, d in descs.items():
         suffixe = f" Réf. {id_de[h]}."
         descs[h] = couper(d, DESC_MAX - len(suffixe)) + suffixe
 
+
+# ---------------------------------------------------------------- enrichissement des fiches trop courtes
+# Uniquement à partir des informations déjà connues (description, caractéristiques, univers, âge, marque) :
+# aucune caractéristique n'est inventée.
+PHRASES_UNIVERS = {
+    "Éveil bébé": [
+        "Un jouet d'éveil simple et naturel, choisi pour accompagner les premières découvertes de bébé : toucher, écouter, saisir, faire rouler.",
+        "Sélectionné pour l'éveil des tout-petits, il se prend en main facilement et éveille les sens en douceur, sans plastique superflu.",
+    ],
+    "Jouer et imaginer": [
+        "Un jouet durable, sans piles ni écran, qui laisse toute la place au jeu libre et à l'imagination, seul ou à plusieurs.",
+        "Un classique du jeu libre : solide, beau et fait pour durer, il se transmet d'un enfant à l'autre.",
+    ],
+    "Petits mondes": [
+        "À associer aux autres figurines, maisons et décors de nos petits mondes pour inventer des histoires sans fin.",
+        "Une pièce de plus pour construire son petit monde : ferme, forêt, château ou maison de poupée, l'enfant invente ses propres scènes.",
+    ],
+    "Table de saison": [
+        "Idéal pour composer une table de saison dans l'esprit Steiner-Waldorf, au fil des fêtes et des saisons, ou pour jouer et raconter des histoires.",
+        "Un élément apprécié des tables de saison Steiner-Waldorf : on le met en scène avec des trésors de la nature, des tissus et des bougies.",
+    ],
+    "Créer": [
+        "Du matériel créatif naturel pour fabriquer de ses mains, à la maison ou à l'école, dans l'esprit des ateliers Steiner-Waldorf.",
+        "Une fourniture de qualité pour les loisirs créatifs : couture de poupées, feutrage, bricolage ou décoration de la table de saison.",
+    ],
+    "Apprendre": [
+        "Un jeu pour apprendre en manipulant : observer, comparer, expérimenter, dans l'esprit des pédagogies actives comme Montessori.",
+        "Un objet qui éveille la curiosité et invite l'enfant à comprendre le monde par l'expérience.",
+    ],
+    "Livres": [
+        "Un livre choisi pour la qualité de son texte et de ses illustrations, à lire ensemble ou seul selon l'âge.",
+    ],
+    "Éco-famille": [
+        "Un produit durable et naturel pour le quotidien de la famille.",
+    ],
+}
+CARS_PROSE = ("Composition", "Contenu", "Dimensions", "Origine", "Entretien")
+
+
+def phrase_car(p):
+    """Résume en une phrase les caractéristiques connues (matière, origine)."""
+    c = {k: propre(v) for k, v in p["caracteristiques"].items()}
+    morceaux = []
+    if c.get("Composition"):
+        compo = re.sub(r"[.\s]*conforme.*$", "", c["Composition"], flags=re.I).rstrip(" .,")
+        morceaux.append(f"Matières : {compo[0].lower() + compo[1:]}")
+    if c.get("Origine"):
+        morceaux.append(f"fabrication : {c['Origine']}")
+    if re.search(r"EN ?71", c.get("Composition", "")):
+        morceaux.append("conforme à la norme jouet européenne EN71")
+    if not morceaux:
+        return ""
+    texte = " ; ".join(morceaux) + "."
+    return texte[0].upper() + texte[1:]
+
+
+def corps_enrichi(p, univers, tags, marque):
+    lead = propre(p["description_courte"]) or nom_propre(p)
+    lead = lead[0].upper() + lead[1:]
+    if not lead.endswith((".", "!", "?", "…")):
+        lead = lead.rstrip(" .") + "."
+    suite = propre(p["description"])
+    variantes = PHRASES_UNIVERS.get(univers, [])
+    para = [lead + (" " + suite if suite and suite not in lead else "")]
+    deux = []
+    if variantes:
+        deux.append(variantes[p["id_product"] % len(variantes)])
+    age = age_min(tags)
+    if age:
+        deux.append(f"Conseillé {age}." if age != "dès la naissance" else "Convient dès la naissance.")
+    car = phrase_car(p)
+    if car:
+        deux.append(car)
+    if marque:
+        deux.append(f"Une référence {marque}, disponible en ligne et dans notre boutique du 10 rue Lothaire à Strasbourg.")
+    else:
+        deux.append("Disponible en ligne et dans notre boutique du 10 rue Lothaire à Strasbourg.")
+    return "<p>" + html.escape(para[0], quote=False) + "</p><p>" + html.escape(" ".join(deux), quote=False) + "</p>"
+
+
+# Fiches dont la description d'origine est fausse (copiée d'un autre produit)
+CORRECTIONS = {
+    1730: "Joseph, santon de Noël en bois peint à la main, pour la crèche.",
+}
+for pid, texte in CORRECTIONS.items():
+    if pid in produits:
+        produits[pid]["description_courte"] = texte
+        produits[pid]["description_courte_html"] = f"<p>{texte}</p>"
+
 # ---------------------------------------------------------------- CSV produits enrichi
 extra = ["Variant Inventory Tracker", "Variant Inventory Qty"]
 colonnes_out = colonnes[:colonnes.index("Variant Inventory Policy")] + extra + colonnes[colonnes.index("Variant Inventory Policy"):]
 sortie, a_completer = [], []
 nb_rupture_publies = 0
+nb_enrichies = 0
 for h, ls in par_handle.items():
     p = produits[id_de[h]]
     nom, marque = nom_propre(p), propre(p["marque"])
     rupture = "Rupture de stock" in tags_de(ls[0])
+    texte = propre(p["description_courte"]) + " " + propre(p["description"])
+    trop_court = len(texte.strip()) < 250
     n_img = 0
     for i, l in enumerate(ls):
         l = dict(l)
         l["Handle"] = nouveaux[h]
         if i == 0:
             l["Title"] = nom
+            if trop_court and l["Type"] != "Divers":
+                ul = re.search(r"<ul>.*</ul>", l["Body (HTML)"], flags=re.S)
+                l["Body (HTML)"] = corps_enrichi(p, l["Type"], tags_de(l), marque) + (ul.group(0) if ul else "")
+                nb_enrichies += 1
             l["SEO Title"] = titres[h]
             l["SEO Description"] = descs[h]
             # Produit épuisé : reste en ligne (page conservée dans Google) mais n'est pas achetable
@@ -264,10 +362,10 @@ for h, ls in par_handle.items():
             l["Variant Inventory Qty"] = "0" if rupture else ""
             l["Variant Inventory Policy"] = "deny"
         sortie.append(l)
-    texte = propre(p["description_courte"]) + " " + propre(p["description"])
-    if len(texte.strip()) < 250:
+    if trop_court:
         a_completer.append({"handle": nouveaux[h], "nom": nom, "marque": marque,
                             "univers": ls[0]["Type"], "caracteres_de_texte": len(texte.strip()),
+                            "texte_enrichi": "oui" if ls[0]["Type"] != "Divers" else "non (produit technique)",
                             "ancienne_url": p["url"]})
 
 with open(OUT / "produits_shopify_seo.csv", "w", encoding="utf-8", newline="") as f:
@@ -374,6 +472,7 @@ rapport = {
     "produits_epuises_gardes_en_ligne": nb_rupture_publies,
     "redirections": len(redir),
     "fiches_a_completer": len(a_completer),
+    "fiches_enrichies": nb_enrichies,
     "images_avec_alt": sum(1 for l in sortie if l["Image Src"] and l["Image Alt Text"]),
 }
 (OUT / "rapport_seo.json").write_text(json.dumps(rapport, ensure_ascii=False, indent=2), encoding="utf-8")
